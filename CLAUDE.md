@@ -1,6 +1,6 @@
-# Project: [PROJECT NAME]
+# Project: Archprodiz Bot
 
-> **[ONE SENTENCE - WHAT THIS PROJECT IS ABOUT]**
+> **Telegram bot that automates order processing for ООО «Архпродиз Решения» — from voice/text intake to КП PDF, YouGile cards, and Google Sheets CRM updates.**
 
 ---
 

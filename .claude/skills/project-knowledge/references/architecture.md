@@ -7,113 +7,143 @@ Technical architecture overview for AI agents. Helps agents understand HOW the s
 
 ## Tech Stack
 
-**Frontend:** [Framework/Library - e.g., "React 18 with Vite"]
-- **Why:** [One reason - e.g., "Fast dev experience with HMR, widely supported"]
+**Telegram Bot:** Python + aiogram 3.x with FSM
+- **Why:** Async framework with built-in FSM for multi-step conversation flows (order intake, date selection, digest interactions)
 
-**Backend:** [Framework - e.g., "Express.js" / "FastAPI" / "None - static site"]
-- **Why:** [One reason - e.g., "Minimal overhead for REST API, large ecosystem"]
+**STT:** faster-whisper (model: `small`)
+- **Why:** Local inference, no cloud dependency, adequate quality for Russian speech
 
-**Database:** [Database type - e.g., "PostgreSQL" / "MongoDB" / "None"]
-- **Why:** [One reason - e.g., "ACID transactions needed for payments" / "N/A"]
+**LLM:** Qwen2.5:7b Q4_K_M via Ollama
+- **Why:** Runs on 8 GB RAM, structured JSON output, good Russian language support; no cloud API needed
 
-<!-- Add other stack components if needed: Mobile, Desktop, etc -->
+**Excel automation:** xlwings (COM)
+- **Why:** Calculators use complex built-in Excel formulas that must recalculate inside Excel; COM automation opens the actual Excel process, fills cells, lets formulas run, then exports PDF via PrintToPDF
+
+**Local database:** SQLite
+- **Why:** Simple contacts book (client name/phone/telegram); no concurrency requirements
+
+**Google Sheets:** google-api-python-client (Sheets API v4)
+- **Why:** CRM already exists there; API provides cell read/write and background color control needed for color-coded planning logic
+
+**YouGile:** REST API (aiohttp)
+- **Why:** Task tracking system already in use; API creates product cards and manager tasks
+
+**Constraints:** Windows server, 8 GB RAM. STT and LLM run sequentially (not simultaneously) to stay within memory budget.
 
 ---
 
 ## Project Structure
 
-[Brief map of where things live - helps agents find relevant code quickly]
-
 ```
 /
-├── src/
-│   ├── components/     [UI components]
-│   ├── api/           [API routes/endpoints]
-│   ├── utils/         [Helper functions]
-│   ├── config/        [Configuration files]
-│   └── types/         [TypeScript types/interfaces]
-├── tests/             [Test files]
-└── .claude/           [AI agent context]
+├── bot/
+│   ├── handlers/          # aiogram message/callback handlers
+│   │   ├── order.py       # order intake FSM
+│   │   ├── digest.py      # morning digest callbacks
+│   │   └── contacts.py    # contact book commands
+│   ├── states.py          # FSM state definitions
+│   ├── keyboards.py       # inline keyboard builders
+│   └── main.py            # bot startup, dispatcher setup
+├── services/
+│   ├── stt.py             # faster-whisper transcription
+│   ├── llm.py             # Ollama client, JSON extraction prompt
+│   ├── excel.py           # xlwings: fill calculator, insert drawing, export PDF
+│   ├── sheets.py          # Google Sheets: read plan, write cells, set colors
+│   ├── yougile.py         # YouGile REST: create cards and tasks
+│   ├── contacts.py        # SQLite contacts CRUD
+│   └── digest.py          # digest builder: read sheets, format message
+├── calculators/           # Excel .xlsx files (not committed to git — large binaries)
+│   ├── balcony.xlsx
+│   ├── transitions.xlsx
+│   ├── ceilings.xlsx
+│   ├── facades.xlsx
+│   └── ac_covers.xlsx
+├── data/
+│   ├── contacts.db        # SQLite database (not committed)
+│   └── tmp/               # temp PDFs and drawings before send
+├── tests/
+├── .env                   # secrets (not committed)
+├── .env.example
+└── requirements.txt
 ```
-
-[Adjust structure to match your project - keep it simple]
 
 ---
 
 ## Key Dependencies
 
-[List ONLY critical packages that agents need to know about - not every dependency]
-
 **Critical packages:**
-- `[package-name]` - [Why we use it - e.g., "Authentication - handles JWT tokens"]
-- `[package-name]` - [Why we use it - e.g., "Stripe SDK - payment processing"]
-- `[package-name]` - [Why we use it - e.g., "Zod - runtime validation for API inputs"]
-
-<!-- Add 3-5 most important dependencies. Skip obvious ones like React, Express basics -->
+- `aiogram` — Telegram bot framework with FSM and inline keyboards
+- `faster-whisper` — local STT for voice messages
+- `ollama` — Python client for local Qwen2.5:7b LLM
+- `xlwings` — Excel COM automation (Windows only, Excel must be installed)
+- `google-api-python-client` + `google-auth` — Google Sheets API v4
+- `aiohttp` — async HTTP for YouGile REST API calls
+- `apscheduler` — morning digest scheduler (daily cron)
 
 ---
 
 ## External Integrations
 
-[Third-party services/APIs this project connects to]
+**Telegram Bot API**
+- **Purpose:** Primary interface — receive messages, send PDFs, inline keyboards for digest
+- **Auth method:** `BOT_TOKEN` env var; aiogram manages long-polling
 
-**[Service name - e.g., "Stripe"]**
-- **Purpose:** [What we use it for - e.g., "Payment processing for subscriptions"]
-- **Auth method:** [How we authenticate - e.g., "API key in STRIPE_SECRET_KEY env var"]
+**Google Sheets API**
+- **Purpose:** CRM read/write — "План МОП по СО (копия)" tab; color-coded cell tracking
+- **Auth method:** Service account JSON file path in `GOOGLE_SERVICE_ACCOUNT_JSON` env var
+- **Sheet ID:** `1usCdf5i1EQteTV7KL16sI9Ns_yzVbaKi`
 
-<!-- If no external integrations, write: "None - no external API dependencies" -->
+**YouGile REST API**
+- **Purpose:** Create product cards in "База заданий" board and tasks in "Задачи Менеджер"
+- **Auth method:** `YOUGILE_API_KEY` env var; Bearer token header
+- **Base URL:** `https://ru.yougile.com/api-v2/`
+- **Known IDs:** see `old/project-brief.md` for board/column UUIDs
+
+**Ollama (local)**
+- **Purpose:** LLM inference — extract product type, parameters, client contact from free text
+- **Auth method:** No auth; `OLLAMA_BASE_URL` defaults to `http://localhost:11434`
+
+**Excel COM (local)**
+- **Purpose:** Fill calculator cells, trigger formula recalculation, export КП sheet as PDF
+- **Auth method:** N/A — local Windows COM automation via xlwings; Excel must be installed
 
 ---
 
 ## Data Flow
 
-[Describe in 2-4 sentences how data moves through the system. Focus on the main flow, not edge cases.]
+Employee sends voice/text/image to bot → if voice: faster-whisper transcribes → LLM (Qwen2.5:7b) extracts product type + parameters + client contact as JSON → in parallel: (1) xlwings opens matching Excel calculator, fills cells, optionally inserts drawing at `МЕСТО_ЧЕРТЕЖА` named range, exports КП sheet as PDF; (2) Google Sheets API appends a row in "План МОП по СО (копия)" with today's date in "КП" column (white cell); (3) YouGile API creates product card in matching column + manager task → bot sends PDF to client and task summary to manager → bot asks "Next contact date?" with +3d/+7d/+14d/custom options → selected date written as gray cell in "Счет+Договор" column in Sheets.
 
-<!-- Example: "User submits form → Frontend validates with Zod → POST to /api/users → Backend validates again → Save to PostgreSQL → Return user object → Update UI." -->
+Morning digest (daily at configured time): Sheets API reads "План МОП по СО (копия)" → digest builder categorizes rows into overdue / today / no plan → bot sends formatted message with inline buttons → callback handlers update cell colors (green = done, gray = rescheduled).
 
 ---
 
 ## Data Model
 
-<!--
-This section describes database/storage architecture.
-SCALING HINT: If this section grows beyond ~80 lines, extract to a separate references/database.md and link from here.
--->
+**Database:** SQLite (local file `data/contacts.db`)
 
-**Database:** [Type - e.g., "PostgreSQL 15" / "MongoDB" / "Not applicable"]
+### Main Tables
 
-### Main Tables/Collections
-
-[List key tables/collections and their relationships - keep it brief]
-
-**[table_name or CollectionName]**
-- Purpose: [What this stores - e.g., "User accounts and profiles"]
-- Key fields: [List 3-5 most important fields]
-- Relationships: [Links to other tables - e.g., "users.id → orders.user_id"]
-
-<!-- Add main tables. Skip junction/helper tables unless critical -->
+**contacts**
+- Purpose: Client contact book — store and look up clients by Telegram or phone
+- Key fields: `id`, `telegram_id` (nullable), `name`, `phone` (nullable), `created_at`
+- Relationships: Referenced by order history (future)
 
 ### Key Constraints
 
-[Only constraints that would cause errors if violated]
-
-- **Unique constraints:** [e.g., "users.email must be unique"]
-- **Foreign keys:** [e.g., "orders.user_id → users.id (ON DELETE CASCADE)"]
-- **Required fields:** [e.g., "users: email, password_hash are NOT NULL"]
+- **Unique constraints:** `contacts.telegram_id` unique when not null; `contacts.phone` unique when not null
+- **Required fields:** `contacts.name` is NOT NULL
 
 ### Migration Strategy
 
-**Tool:** [e.g., "Prisma Migrate" / "Alembic" / "Django migrations" / "Manual SQL scripts"]
+**Tool:** Manual SQL scripts (schema is minimal, no migration framework needed at this stage)
 
-**Process:** [Brief - e.g., "Run `npm run migrate` before deploy. Migrations in /prisma/migrations/. Never edit old migrations."]
+**Process:** Schema created on first run via `CREATE TABLE IF NOT EXISTS`.
 
 ### Sensitive Data
 
-[Fields containing PII or secrets - important for security]
-
 **PII fields:**
-- [table.field - e.g., "users.email"]
-- [table.field - e.g., "users.phone_number"]
+- `contacts.name` — client full name
+- `contacts.phone` — client phone number
+- `contacts.telegram_id` — Telegram user ID
 
-<!-- If no sensitive data, write "No PII stored" -->
-<!-- If using alternative storage (localStorage, file system, Chrome Storage API), describe it here instead of tables -->
+All stored locally on the Windows server, not transmitted to cloud services.

@@ -7,97 +7,108 @@ For universal coding standards, see `~/.claude/skills/code-writing/references/un
 
 ## Project-Specific Code Patterns
 
-<!--
-ADD PROJECT-SPECIFIC PATTERNS HERE:
+### aiogram FSM
+All multi-step flows (order intake, date selection, digest rescheduling) use aiogram FSM states. State classes live in `bot/states.py`. Handlers register against specific states to avoid message collisions between concurrent users.
 
-1. Framework conventions (React hooks, Django patterns, FastAPI dependencies, etc.)
-2. Domain naming (Order/Cart/Product vs Purchase/Basket/Item)
-3. External integration patterns (Stripe webhooks, API retry logic, etc.)
-4. Database patterns (transactions, query optimization, caching)
+### Sequential STT → LLM execution
+faster-whisper and Ollama must NOT run simultaneously — 8 GB RAM constraint. Use an asyncio lock or a task queue to serialize heavy inference calls across users.
 
-Only add patterns SPECIFIC to this project. Don't add generic advice.
-Empty section is fine for simple projects.
--->
+### Excel COM is blocking
+xlwings COM calls are synchronous and blocking. Run them in `asyncio.get_event_loop().run_in_executor(None, ...)` to avoid blocking the bot event loop.
+
+### Named range `МЕСТО_ЧЕРТЕЖА`
+Each Excel calculator has a named range `МЕСТО_ЧЕРТЕЖА` on the КП sheet. The drawing insertion code always finds the range by name, never by hard-coded cell address.
+
+### Google Sheets color encoding
+Cell background colors carry business meaning — never set them arbitrarily:
+- **White + date** = action completed (written by bot automatically after КП send)
+- **Gray + date** = next step planned (written after employee picks a date)
+- **Green** = manager confirmed done via digest button (written on callback)
+
+### YouGile column routing
+Product type → column UUID mapping is static config (loaded from env or a config dict), not discovered at runtime. See `old/project-brief.md` for all UUIDs.
 
 ---
 
 ## Git Workflow
 
-<!--
-SCALING HINT: If this section grows beyond ~80 lines, extract to references/git-workflow.md.
--->
-
 ### Branch Structure
 
-- **`main`** - Production-ready code (protected). Only merge from `dev` after full testing. Triggers production deployment.
-- **`dev`** - Active development. All work happens here. Triggers staging deployment.
+- **`main`** — Stable, tested code. Merge from `dev` only after manual verification.
+- **`dev`** — Active development. All feature work happens here.
 
 ### Testing Requirements
 
-- **On commit:** Code changed → Unit + Integration tests. Docs only → Skip tests.
-- **On merge to dev:** Unit + Integration (auto). E2E (optional).
-- **On merge to main:** Unit + Integration (auto). E2E (strongly recommended).
+- **On commit:** Run unit tests for changed modules.
+- **On merge to main:** Full test suite must pass.
 
 ### Security & Quality Gates
 
-- **Pre-commit:** Gitleaks scans for secrets (API keys, tokens, credentials). Commit blocked if detected.
-- **Pre-push:** Code review agent validates changes. All checks must pass.
+- **Pre-commit:** Do not commit `.env`, `*.key`, `credentials.json`, `data/contacts.db`, `calculators/*.xlsx`. All covered by `.gitignore`.
+- Excel calculator files are large binaries — keep them in `calculators/` (gitignored) and document the filenames in architecture.md.
 
 ---
 
 ## Testing & Verification
 
-<!--
-SCALING HINT: If this section grows beyond ~60 lines, extract to references/testing.md.
-This section stores proven verification approaches discovered during development.
-Generic testing methodology lives in ~/.claude/skills/test-master/.
--->
-
 ### Test Infrastructure
 
-[How to run tests: framework, runner, test DB setup, environment requirements.]
+- **Framework:** pytest + pytest-asyncio
+- **Run:** `pytest tests/`
+- **No test DB:** contacts.db replaced with in-memory SQLite in tests (`sqlite:///:memory:`)
+- **No real Excel in tests:** xlwings calls mocked; test only the parameter-mapping logic
+- **No real Sheets/YouGile in tests:** HTTP calls mocked with `aioresponses`
 
 ### Agent Verification Methods
 
-[Proven methods for agent to verify features. Updated as new methods are discovered.]
+**Telegram Bot**
+- **Method:** Send test messages directly to the bot in Telegram
+- **Setup:** Bot must be running locally; use a personal Telegram account
 
-<!-- Example:
-### Telegram Bot
-**Method:** Telegram MCP
-**Setup:** Bot must be running, test user configured
-**Discovered:** 2026-01-15, during messaging feature
--->
+**Google Sheets**
+- **Method:** Read the target sheet via the API after bot action and assert cell values/colors
+- **Setup:** Service account credentials in `.env`
 
 ### User Verification Methods
 
-[Methods that require user involvement.]
+**КП PDF content**
+- **What to check:** Open the generated PDF, verify all filled parameters match input
+- **Why agent can't:** No PDF content reading capability without extra tooling
 
-<!-- Example:
-### Visual UI Check
-**What to check:** Layout renders correctly on mobile
-**How:** Open on phone, verify responsive layout
-**Why agent can't:** No visual rendering capability
--->
+**Excel formula recalculation**
+- **What to check:** Open the calculator in Excel and confirm totals updated correctly
+- **Why agent can't:** COM automation is fire-and-forget; formula output only visible in Excel
 
 ---
 
 ## Business Rules
 
-<!--
-SCALING HINT: If this section grows beyond ~60 lines, extract to references/business-rules.md.
-DELETE THIS SECTION if project has no complex domain logic (simple CRUD, CLI tool, utility).
+### Google Sheets CRM flow after КП
 
-Use for: multi-step workflows, state machines, calculation formulas, domain constraints.
--->
+1. Bot writes today's date in "КП" column → white cell (= completed)
+2. Bot asks: "When to plan Счет и Договор?"
+3. Options: `+3 days` / `+7 days` / `+14 days` / `Custom date`
+4. Bot writes chosen date in "Счет+Договор" column → gray cell (= planned)
 
-<!-- Example:
-### Order Lifecycle
-pending → paid → shipped → delivered
-- Cancel: only if pending or paid
-- Refund: full if pending, partial if paid, none after shipped
+### Morning digest logic
 
-### Pricing
-final_price = (subtotal - discount) * (1 + tax_rate) + shipping
-- Discount applies BEFORE tax
-- Free shipping if subtotal > $50
--->
+**Section order:** Overdue (date < today, not green) → Today (date = today) → No plan (no gray cell in any step column).
+
+**Digest button actions:**
+- `✅ Выполнено` → cell turns green
+- `📅 Перенести` → bot asks new date → gray cell updated with new date
+- `📅 Назначить` (no-plan items) → bot asks step type + date → gray cell created
+
+### Product → YouGile column mapping
+
+| Product | Column UUID |
+|---------|-------------|
+| Реечные фасады | `a4e0fe0c-a6cc-43f0-b0dd-1758e9c60d26` |
+| Реечные потолки | `8dff1230-29d0-4c15-84af-5ae2059419e8` |
+| Балконы / ограждения | `86808840-3106-4634-a46b-97d3ca168940` |
+| Короба кондиционеров | `9cb0136b-aba1-4d4a-910c-4e9ab8ef0578` |
+| Незадымляемые переходы | `e9190aa0-096d-4a07-8280-fc918168209c` |
+| Ограждение СВАРКА | `3200a208-dff6-49d1-810e-be3081848f89` |
+| КАЛЬКУЛЯТОРЫ | `04bf7880-997f-4c42-819e-92c9bb7824ab` |
+
+**Manager board:** Задачи Менеджер — `ec7be52f-4133-4e3a-9af0-ba8007afce85`

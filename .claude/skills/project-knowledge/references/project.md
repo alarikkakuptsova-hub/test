@@ -7,53 +7,43 @@ This file provides high-level project overview for AI agents. Helps agents under
 
 ## Project Overview
 
-**Name:** [Project Name]
+**Name:** Archprodiz Bot — Order Automation for ООО «Архпродиз Решения»
 
-**Description:** [One-line description of what this project does]
+**Description:** Telegram bot that automates client order processing for a metal structures company — from voice/text intake to КП PDF generation, YouGile task cards, and Google Sheets CRM updates.
 
-[Optional: 1-2 additional sentences with key context]
+Employees dictate or type an order; the bot extracts parameters via LLM, fills the matching Excel calculator, exports a КП PDF (with optional drawing), sends it to the client, creates a YouGile card, updates the CRM sheet, and schedules the next contact step.
 
 ---
 
 ## Target Audience
 
-**Primary users:** [Who uses this - e.g., "Developers building CLI tools", "Small business owners"]
+**Primary users:** Sales managers and staff of ООО «Архпродиз Решения» (multiple employees sharing one bot)
 
-**Use case:** [Why they need it - e.g., "Need to automate deployment workflows", "Want to track inventory without complex software"]
+**Use case:** Eliminate manual КП preparation, YouGile card creation, and Google Sheets tracking — all triggered by a single voice or text message to the bot.
 
 ---
 
 ## Core Problem
 
-[What pain point are we solving? 2-3 sentences describing the problem this project addresses]
-
-[Example format: "Currently users have to [manual process]. This is slow/error-prone/expensive because [reason]. We solve this by [solution approach]."]
+Currently employees manually fill Excel calculators, export PDFs, create YouGile cards, and update CRM rows for every order — a repetitive multi-step process prone to delays and omissions. The morning digest requires manual review of the Google Sheet. We solve this by connecting the entire flow through a Telegram bot: one employee message triggers all downstream actions automatically.
 
 ---
 
 ## Key Features
 
-[List 3-5 core capabilities - only the most important ones. Details belong in project backlog.]
-
-- **[Feature 1 name]** - [What it does in 1 sentence]
-- **[Feature 2 name]** - [What it does in 1 sentence]
-- **[Feature 3 name]** - [What it does in 1 sentence]
-- **[Feature 4 name]** - [What it does in 1 sentence]
-- **[Feature 5 name]** - [What it does in 1 sentence]
-
-<!--
-Feature backlog, detailed roadmap, and development phases live in the project backlog
-(see CLAUDE.md for backlog path), not here. This file is a stable overview.
--->
+- **Order intake & LLM extraction** — Employee sends voice, text, or drawing; bot transcribes (STT) and extracts product type + all parameters + client contact into structured JSON.
+- **КП PDF generation** — Bot fills the matching Excel calculator via COM automation, optionally inserts a drawing, and exports the КП sheet as PDF, which is sent to the client.
+- **CRM automation (Google Sheets)** — After КП, bot writes the date into "КП" column (white = done), then prompts for next contact date and writes it to "Счет+Договор" column (gray = planned).
+- **YouGile task cards** — Bot creates a product card in the matching column of "База заданий" board and a follow-up task in "Задачи Менеджер" board.
+- **Interactive morning digest** — Daily Telegram message with overdue, today's, and unplanned items; inline buttons let managers mark done (cell turns green) or reschedule (gray cell updated).
 
 ---
 
 ## Out of Scope
 
-[What we explicitly DON'T do - helps agents avoid scope creep]
-
-- [Thing 1 we don't support - e.g., "No mobile app version"]
-- [Thing 2 we don't support - e.g., "No multi-tenant support"]
-- [Thing 3 we don't support - e.g., "No real-time collaboration features"]
-
-<!-- Add more items as needed -->
+- Cloud LLM APIs — all inference is local (Ollama + Qwen2.5:7b)
+- Web or desktop interface — Telegram only
+- Phase 2 (Constructor planning via "План конструктора (копия)") — deferred after Phase 1
+- Phase 3 (Financial Gantt via "ГАНТ 2026 (копия)") — deferred after Phase 2
+- Email delivery — architecture allows it but not in Phase 1 scope
+- Multi-company / multi-tenant support

@@ -7,105 +7,98 @@ Deployment process, infrastructure, and production operations for AI agents.
 
 ## Deployment Platform
 
-**Platform:** [Where it deploys - e.g., "Vercel" / "Railway" / "AWS EC2" / "VPS"]
+**Platform:** Local Windows server (on-premise)
 
-**Type:** [e.g., "Serverless" / "Container (Docker)" / "Static hosting" / "Browser extension"]
+**Type:** Python process — run directly or as a Windows Service
 
-**Why this platform:** [One reason - e.g., "Free tier covers our needs" / "Need full server control"]
+**Why this platform:** All components require local execution — Excel COM automation requires a Windows machine with Excel installed; LLM and STT run locally to avoid cloud costs and keep data private.
 
 ---
 
 ## Access Information
 
-**SSH Access:**
-- Production: `ssh user@server-ip` [e.g., `ssh root@123.45.67.89`]
-- Staging: [if applicable]
+**Server:** Windows workstation/server at the office of ООО «Архпродиз Решения»
+- Excel must be installed (any modern version)
+- Ollama must be running with `qwen2.5:7b` model pulled
 
-> If not configured, agent will request: server address, username, and port.
+**SSH Access:** Not configured. Direct local access or RDP to the Windows machine.
 
-**Credentials location:** [e.g., "GitHub Actions secrets" / "1Password vault"]
+**Credentials location:** `.env` file in project root (never committed to git)
 
 ---
 
 ## Environment Variables
 
-**See:** [.env.example](../../.env.example) in project root
+**See:** [.env.example](.env.example) in project root
 
-[List all required environment variables with their purpose - NO VALUES]
-
-<!-- Keep .env.example updated. Comment each variable's purpose in that file. -->
+| Variable | Purpose |
+|----------|---------|
+| `BOT_TOKEN` | Telegram bot token from @BotFather |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | Path to Google service account credentials JSON file |
+| `GOOGLE_SHEETS_ID` | Google Sheets file ID (`1usCdf5i1EQteTV7KL16sI9Ns_yzVbaKi`) |
+| `YOUGILE_API_KEY` | YouGile REST API key |
+| `OLLAMA_BASE_URL` | Ollama server URL (default: `http://localhost:11434`) |
+| `WHISPER_MODEL` | faster-whisper model name (default: `small`) |
+| `DIGEST_TIME` | Morning digest send time in HH:MM format (e.g., `09:00`) |
+| `DIGEST_CHAT_ID` | Telegram chat/group ID to send the morning digest to |
+| `CALCULATORS_DIR` | Absolute path to the folder containing Excel calculator files |
+| `DATA_DIR` | Absolute path to `data/` folder for SQLite DB and temp files |
 
 ---
 
 ## Deployment Triggers
 
-**Production:** [e.g., "Auto-deploy on push to `main` after tests pass"]
+**Production:** Manual start — `python bot/main.py` or Windows Task Scheduler / Windows Service wrapper.
 
-**Staging:** [e.g., "Auto-deploy on push to `dev`"]
-
-**Preview:** [e.g., "Auto-deploy for every PR" / "Not configured"]
+**No CI/CD configured** — local-only deployment, no remote git server.
 
 ---
 
 ## Pre-Deploy Checklist
 
-[Only critical manual steps - if fully automated, write "Fully automated via CI"]
-
-- [ ] [e.g., "Run `npm run migrate:prod` if schema changed"]
-- [ ] [e.g., "Verify env vars set in platform dashboard"]
+- [ ] Verify `.env` is populated with all required variables
+- [ ] Verify Ollama is running: `ollama list` shows `qwen2.5:7b`
+- [ ] Verify Excel calculator files are present in `CALCULATORS_DIR`
+- [ ] Verify Google service account JSON file exists at path in `GOOGLE_SERVICE_ACCOUNT_JSON`
+- [ ] Verify named range `МЕСТО_ЧЕРТЕЖА` exists in each Excel calculator's КП sheet
+- [ ] Test bot responds to `/start`
 
 ---
 
 ## Rollback Procedure
 
-**Platform rollback:** [e.g., "Vercel: 'Redeploy' on previous deployment" / "VPS: `git checkout <prev-commit>`"]
+**Rollback:** `git checkout <previous-commit>` and restart the bot process.
 
-**Manual steps if needed:** [e.g., "If DB migration broke: run rollback SQL from /migrations/rollbacks/"]
+**No database migrations to rollback** — SQLite schema is created with `IF NOT EXISTS`, additive changes only.
 
-**Approximate time:** [e.g., "~2 minutes" / "~10 minutes with DB rollback"]
+**Approximate time:** ~1 minute (restart only).
 
 ---
 
 ## Environments
 
-**Production:** [URL] - Deploys from `main` branch
-
-**Staging:** [URL] - Deploys from `dev` branch
-
-<!-- If single environment, only list Production -->
+**Production:** Local Windows server — single environment, no staging.
 
 ---
 
 ## Monitoring & Observability
 
-<!--
-SCALING HINT: If this section grows beyond ~80 lines, extract to references/monitoring.md.
-If no monitoring configured, write: "Logs output to stdout only. No error tracking configured."
--->
-
 ### Logging
 
-**Where:** [e.g., "stdout (Docker logs)" / "CloudWatch" / "Local files"]
-**Format:** [e.g., "JSON structured" / "Plain text" / "Default framework logging"]
+**Where:** stdout + log file (`data/bot.log` — path configurable)
+**Format:** Plain text with timestamps via Python `logging` module
 
 ### Error Tracking
 
-**Tool:** [e.g., "Sentry" / "Rollbar" / "None"]
-**Config:** [e.g., "SENTRY_DSN in .env" / "Not configured"]
+**Tool:** None configured initially
+**Config:** Errors logged to `data/bot.log`; critical errors sent to admin Telegram chat via bot
 
 ### Health Checks
 
-**Endpoint:** [e.g., "GET /health" / "None"]
-**Checks:** [e.g., "DB connectivity, external API status" / "N/A"]
-
-<!-- Optional sections below — delete if not applicable -->
+**Endpoint:** None (no HTTP server)
+**Checks:** Bot process alive = healthy; Ollama and Sheets API checked on first use each day
 
 ### Metrics
 
-**Analytics:** [e.g., "Google Analytics" / "Vercel Analytics" / "None"]
-**Key metrics:** [e.g., "API response time, error rate" / "N/A"]
-
-### Alerts
-
-**Tool:** [e.g., "Sentry email alerts" / "PagerDuty" / "None"]
-**Rules:** [e.g., "Error rate > 5%" / "N/A"]
+**Analytics:** None
+**Key indicators (manual):** Morning digest sends successfully, PDFs generated without COM errors
