@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from aiogram import Bot, Dispatcher, Router
+from aiogram.filters import Command
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault
+
+from bot import db
+from bot.config import config
+from bot.handlers import admin, digest, intake, reports
+from bot.middleware import FSMTTLMiddleware, WhitelistMiddleware
+from bot.scheduler import create_scheduler
+from bot.services import yougile
+
+logger = logging.getLogger(__name__)
+
+
+def create_dispatcher() -> Dispatcher:
+    dp = Dispatcher(storage=MemoryStorage())
+    dp.update.middleware.register(WhitelistMiddleware())
+    dp.update.middleware.register(FSMTTLMiddleware())
+    dp.include_router(_build_start_router())
+    dp.include_router(intake.router)
+    dp.include_router(digest.router)
+    dp.include_router(admin.router)
+    dp.include_router(reports.router)
+    return dp
+
+
+def _build_start_router() -> Router:
+    router = Router()
+
+    @router.message(Command("start"))
+    async def start_handler(message) -> None:
+        await handle_start(message)
+
+    return router
+
+
+async def handle_start(message) -> dict[str, str]:
+    text = "Бот запущен. Можно отправлять заявку."
+    await message.answer(text)
+    return {"status": "ok", "text": text}
+
+
+async def _set_commands(bot: Bot) -> None:
+    user_commands = [
+        BotCommand(command="start", description="Начать работу"),
+        BotCommand(command="cancel", description="Отменить"),
+    ]
+    admin_commands = user_commands + [
+        BotCommand(command="adduser", description="Добавить пользователя"),
+        BotCommand(command="removeuser", description="Удалить пользователя"),
+        BotCommand(command="listusers", description="Список пользователей"),
+        BotCommand(command="recover", description="Восстановление после сбоев"),
+        BotCommand(command="report", description="Статистика за период"),
+    ]
+    await bot.set_my_commands(user_commands, scope=BotCommandScopeDefault())
+    await bot.set_my_commands(admin_commands, scope=BotCommandScopeChat(chat_id=config.ADMIN_TELEGRAM_ID))
+
+
+async def create_runtime() -> tuple[Bot, Dispatcher, object]:
+    await db.init(config.DATA_DIR)
+    bot = Bot(token=config.BOT_TOKEN)
+    dp = create_dispatcher()
+    scheduler = create_scheduler(bot)
+    return bot, dp, scheduler
+
+
+async def run_bot() -> None:
+    bot, dp, scheduler = await create_runtime()
+    try:
+        scheduler.start()
+        await _set_commands(bot)
+        await dp.start_polling(bot)
+    finally:
+        await shutdown_runtime(bot, scheduler)
+
+
+async def shutdown_runtime(bot: Bot, scheduler) -> None:
+    if scheduler.running:
+        scheduler.shutdown(wait=False)
+    await yougile.close_session()
+    await db.close()
+    await bot.session.close()
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO)
+    asyncio.run(run_bot())
+
+
+if __name__ == "__main__":
+    main()

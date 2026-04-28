@@ -1,0 +1,24 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(".env.example", ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    BOT_TOKEN: str
+    ADMIN_TELEGRAM_ID: int
+    DIGEST_CHAT_ID: int
+    GOOGLE_SERVICE_ACCOUNT_JSON: str
+    GOOGLE_SHEETS_ID: str
+    YOUGILE_API_KEY: str
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    WHISPER_MODEL: str = "small"
+    DIGEST_TIME: str = "09:00"
+    CALCULATORS_DIR: str
+    DATA_DIR: str
+
+
+config = Settings()

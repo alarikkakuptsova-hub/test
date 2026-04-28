@@ -1,0 +1,13 @@
+aiogram==3.*
+faster-whisper
+ollama
+httpx
+xlwings
+google-api-python-client
+google-auth
+aiohttp
+aiosqlite
+apscheduler==3.*
+pydantic-settings
+pytest
+pytest-asyncio

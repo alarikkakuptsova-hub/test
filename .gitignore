@@ -50,3 +50,13 @@ htmlcov/
 tmp/
 temp/
 *.tmp
+
+# Runtime data (DB, audio, artifacts)
+data/
+tests_artifacts/
+*.ogg
+*.wav
+*.mp3
+
+# Credentials folder (contains service account JSON)
+credentials/
