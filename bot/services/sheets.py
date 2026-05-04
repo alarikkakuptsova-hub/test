@@ -19,6 +19,7 @@ STEP_COLUMN_MAP = {
 }
 
 _service: Any | None = None
+_sheet_id: int | None = None
 
 
 async def write_kp_date(contact_name: str, product_type: str) -> int:
@@ -53,6 +54,19 @@ def get_service() -> Any:
         )
         _service = build("sheets", "v4", credentials=credentials)
     return _service
+
+
+def _get_sheet_id(service: Any) -> int:
+    global _sheet_id
+    if _sheet_id is None:
+        meta = service.spreadsheets().get(spreadsheetId=config.GOOGLE_SHEETS_ID).execute()
+        for s in meta.get("sheets", []):
+            if s["properties"]["title"] == SHEET_NAME:
+                _sheet_id = s["properties"]["sheetId"]
+                break
+        if _sheet_id is None:
+            raise ValueError(f"Sheet '{SHEET_NAME}' not found in spreadsheet")
+    return _sheet_id
 
 
 def _write_kp_date_sync(contact_name: str, product_type: str) -> int:
@@ -158,7 +172,7 @@ def _paint_cell(service: Any, row: int, col: int, color: dict[str, float]) -> No
                     {
                         "repeatCell": {
                             "range": {
-                                "sheetId": 0,
+                                "sheetId": _get_sheet_id(service),
                                 "startRowIndex": row,
                                 "endRowIndex": row + 1,
                                 "startColumnIndex": col,

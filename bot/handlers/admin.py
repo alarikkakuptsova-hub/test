@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from aiogram import Bot, Router
+from aiogram import Bot, F, Router
 from aiogram.filters import Command
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot import db
 from bot.config import config
@@ -12,35 +12,9 @@ from bot.config import config
 router = Router()
 
 ACCESS_DENIED_TEXT = "Нет доступа."
-ADDUSER_USAGE_TEXT = "❌ Укажите ID и имя одной строкой:\n/adduser 123456789 Иван Иванов"
-REMOVEUSER_USAGE_TEXT = "❌ Укажите ID пользователя:\n/removeuser 123456789"
 RECOVERED_TEXT = "✅ Проблема устранена. Можете повторить заявку."
 
-
-@router.message(Command("adduser"))
-async def handle_adduser(message: Message) -> dict[str, object]:
-    if not await _ensure_admin(message):
-        return {"status": "denied"}
-
-    parts = (message.text or "").split(maxsplit=2)
-    if len(parts) != 3:
-        await message.answer(ADDUSER_USAGE_TEXT)
-        return {"status": "invalid_usage"}
-
-    try:
-        telegram_id = int(parts[1])
-    except ValueError:
-        await message.answer("❌ telegram_id должен быть числом")
-        return {"status": "invalid_usage"}
-
-    name = parts[2].strip()
-    if not name:
-        await message.answer(ADDUSER_USAGE_TEXT)
-        return {"status": "invalid_usage"}
-
-    await db.add_user(telegram_id, name)
-    await message.answer(f"✅ Пользователь добавлен: {name}")
-    return {"status": "added", "telegram_id": telegram_id, "name": name}
+_pending: dict[int, str] = {}
 
 
 @router.message(Command("removeuser"))
@@ -48,20 +22,26 @@ async def handle_removeuser(message: Message) -> dict[str, object]:
     if not await _ensure_admin(message):
         return {"status": "denied"}
 
-    parts = (message.text or "").split(maxsplit=1)
-    if len(parts) != 2:
-        await message.answer(REMOVEUSER_USAGE_TEXT)
-        return {"status": "invalid_usage"}
+    users = await db.get_all_users()
+    if not users:
+        await message.answer("Нет авторизованных пользователей")
+        return {"status": "empty", "count": 0}
 
-    try:
-        telegram_id = int(parts[1])
-    except ValueError:
-        await message.answer("❌ telegram_id должен быть числом")
-        return {"status": "invalid_usage"}
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"❌ {user['name']}", callback_data=f"remove:{user['telegram_id']}")]
+        for user in users
+    ])
+    await message.answer("Выберите пользователя для удаления:", reply_markup=keyboard)
+    return {"status": "listed", "count": len(users)}
 
-    await db.remove_user(telegram_id)
-    await message.answer("✅ Пользователь удалён")
-    return {"status": "removed", "telegram_id": telegram_id}
+
+@router.callback_query(F.data.startswith("remove:"))
+async def handle_remove_callback(callback: CallbackQuery) -> dict[str, object]:
+    user_id = int(callback.data.split(":", 1)[1])
+    await db.remove_user(user_id)
+    await callback.message.edit_text(f"✅ Пользователь удалён (ID: {user_id})")
+    await callback.answer("Удалён")
+    return {"status": "removed", "telegram_id": user_id}
 
 
 @router.message(Command("listusers"))
@@ -104,6 +84,49 @@ async def handle_recover(message: Message, bot: Bot) -> dict[str, object]:
 
     await message.answer(f"Уведомлено: {len(notified_users)} пользователей")
     return {"status": "recovered", "count": len(notified_users), "failures": recovered}
+
+
+@router.message(Command("getaccess"))
+async def handle_getaccess(message: Message) -> dict[str, object]:
+    user = message.from_user
+    user_id = int(user.id)
+
+    if await db.is_user_allowed(user_id):
+        await message.answer("✅ У вас уже есть доступ.")
+        return {"status": "already_allowed"}
+
+    name = user.full_name or f"User {user_id}"
+    username = f"@{user.username}" if user.username else "без username"
+    _pending[user_id] = name
+
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Разрешить", callback_data=f"access:approve:{user_id}"),
+        InlineKeyboardButton(text="❌ Отклонить", callback_data=f"access:deny:{user_id}"),
+    ]])
+    text = f"🔔 Запрос доступа:\nИмя: {name}\nUsername: {username}\nID: {user_id}"
+
+    await message.bot.send_message(config.ADMIN_TELEGRAM_ID, text, reply_markup=keyboard)
+    await message.answer("✅ Запрос отправлен администратору. Ожидайте.")
+    return {"status": "requested", "user_id": user_id}
+
+
+@router.callback_query(F.data.startswith("access:"))
+async def handle_access_callback(callback: CallbackQuery) -> dict[str, object]:
+    parts = callback.data.split(":", 2)
+    action, user_id = parts[1], int(parts[2])
+    name = _pending.pop(user_id, f"User {user_id}")
+
+    if action == "approve":
+        await db.add_user(user_id, name)
+        await callback.bot.send_message(user_id, "✅ Доступ разрешён. Можете отправлять заявки.")
+        await callback.message.edit_text(f"✅ Разрешён: {name} (ID: {user_id})")
+        await callback.answer("Доступ разрешён")
+        return {"status": "approved", "user_id": user_id}
+
+    await callback.bot.send_message(user_id, "❌ В доступе отказано.")
+    await callback.message.edit_text(f"❌ Отклонён: {name} (ID: {user_id})")
+    await callback.answer("Отклонено")
+    return {"status": "denied", "user_id": user_id}
 
 
 async def _ensure_admin(message) -> bool:

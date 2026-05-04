@@ -65,14 +65,19 @@ def _fill_sync(
     output_path = Path(output_pdf).resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    workbook = xw.Book(str(calculator_path))
+    app = xw.App(visible=False, add_book=False)
+    app.display_alerts = False
     try:
-        _fill_params(workbook, product_type, params)
-        if drawing_path:
-            _insert_drawing(workbook, drawing_path)
-        workbook.sheets["КП"].api.ExportAsFixedFormat(0, str(output_path))
+        workbook = app.books.open(str(calculator_path), update_links=False)
+        try:
+            _fill_params(workbook, product_type, params)
+            if drawing_path:
+                _insert_drawing(workbook, drawing_path)
+            workbook.sheets["КП"].api.ExportAsFixedFormat(0, str(output_path))
+        finally:
+            workbook.api.Close(SaveChanges=False)
     finally:
-        workbook.close(SaveChanges=False)
+        app.quit()
 
 
 def _resolve_calculator_path(product_type: str) -> Path:

@@ -63,7 +63,9 @@ def test_color_green():
 
 def test_write_kp_date_uses_user_entered_format(monkeypatch):
     calls = []
-    monkeypatch.setattr(sheets, "get_service", lambda: DummyService(calls))
+    sheet_meta = {"sheets": [{"properties": {"title": sheets.SHEET_NAME, "sheetId": 355444694}}]}
+    monkeypatch.setattr(sheets, "_sheet_id", None)
+    monkeypatch.setattr(sheets, "get_service", lambda: DummyService(calls, sheet_meta))
 
     row = sheets._write_kp_date_sync("ООО Ромашка", "Балконы / ограждения")
 
@@ -75,7 +77,9 @@ def test_write_kp_date_uses_user_entered_format(monkeypatch):
 
 def test_mark_done_sets_green(monkeypatch):
     calls = []
-    monkeypatch.setattr(sheets, "get_service", lambda: DummyService(calls))
+    sheet_meta = {"sheets": [{"properties": {"title": sheets.SHEET_NAME, "sheetId": 355444694}}]}
+    monkeypatch.setattr(sheets, "_sheet_id", None)
+    monkeypatch.setattr(sheets, "get_service", lambda: DummyService(calls, sheet_meta))
 
     sheets._mark_done_sync(4, 6)
 

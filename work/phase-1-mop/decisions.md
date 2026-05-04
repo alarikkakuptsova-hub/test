@@ -390,3 +390,37 @@ Smoke **PASS**. Code is ready for live deployment. Live acceptance deferred to T
 
 **Verification:**
 - `pytest tests/ -v` → 58 passed (no regressions)
+
+## Post-deploy UX improvements (2026-04-29, post-deployment)
+
+**Status:** Done (uncommitted)
+**Agent:** main agent
+**Summary:** After live deployment, three UX improvements were made. (1) `/removeuser` redesigned to show inline keyboard with user list instead of requiring manual ID input. (2) New `/getaccess` command: unauthorized user sends the command, bot forwards approval request to admin with inline Approve/Deny buttons — replaces the need for admin to know and type the user's Telegram ID. (3) LLM call in intake flow wrapped in try/except to log failures gracefully. Middleware updated to allow `/start` and `/getaccess` for unauthorized users.
+**Deviations:** `/adduser` removed from bot menu (command still exists in DB layer). `/getaccess` flow now handles onboarding instead.
+
+## Task 18: Post-deploy QA — partial result (2026-04-29)
+
+**Status:** In progress — blocked on Ollama
+**Agent:** user + main agent
+
+### What was verified (PASS)
+- Bot starts without errors (`python -m bot.main`)
+- Admin `/start` → bot responds
+- `/listusers`, `/adduser`, `/removeuser` → whitelist updates correctly
+- Unauthorized user blocked with «Нет доступа.»
+- `/getaccess` flow: user requests → admin receives inline approval → access granted
+
+### Not yet verified (BLOCKED)
+- Text intake → LLM parse → КП PDF → Google Sheets → YouGile
+- Voice intake (STT → LLM)
+- `/report` with real data
+- Morning digest delivery to group
+
+### Blocker
+Ollama was installed but needs to be updated before LLM-dependent flows can be tested. Session froze at this step.
+
+### Next step
+1. Update Ollama (`ollama pull qwen2.5:7b` or newer version)
+2. Verify `ollama serve` responds at `http://localhost:11434`
+3. Send a test text order through the bot and confirm PDF + Sheets + YouGile flow
+4. Record final PASS/FAIL per integration in this entry

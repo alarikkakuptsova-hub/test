@@ -28,6 +28,11 @@ class WhitelistMiddleware(BaseMiddleware):
         if user_id == config.ADMIN_TELEGRAM_ID or await db.is_user_allowed(user_id):
             return await handler(event, data)
 
+        text = getattr(event, "text", "") or ""
+        command = text.split()[0].split("@")[0] if text.startswith("/") else ""
+        if command in {"/start", "/getaccess"}:
+            return await handler(event, data)
+
         await _answer_event(event, ACCESS_DENIED_TEXT)
         return None
 

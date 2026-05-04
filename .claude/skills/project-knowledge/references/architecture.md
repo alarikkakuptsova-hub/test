@@ -90,8 +90,9 @@ Technical architecture overview for AI agents. Helps agents understand HOW the s
 
 **Google Sheets API**
 - **Purpose:** CRM read/write — "План МОП по СО (копия)" tab; color-coded cell tracking
-- **Auth method:** Service account JSON file path in `GOOGLE_SERVICE_ACCOUNT_JSON` env var
-- **Sheet ID:** `1usCdf5i1EQteTV7KL16sI9Ns_yzVbaKi`
+- **Auth method:** Service account `archprodiz-sheets@archprodiz-bot.iam.gserviceaccount.com`; JSON file path in `GOOGLE_SERVICE_ACCOUNT_JSON` env var
+- **Spreadsheet ID:** `1u1GA8FlM5xCf6Rrr35lDS4fqPkr5-27z7J1xgJSkMqE` (must be native Google Sheets format, not .xlsx — API returns 400 "Office file" for uploaded xlsx)
+- **Tab sheetId:** `355444694` for "План МОП по СО (копия)" — resolved dynamically by name via `_get_sheet_id()` in sheets.py
 
 **YouGile REST API**
 - **Purpose:** Create product cards in "База заданий" board and tasks in "Задачи Менеджер"
@@ -106,6 +107,7 @@ Technical architecture overview for AI agents. Helps agents understand HOW the s
 **Excel COM (local)**
 - **Purpose:** Fill calculator cells, trigger formula recalculation, export КП sheet as PDF
 - **Auth method:** N/A — local Windows COM automation via xlwings; Excel must be installed
+- **Headless mode:** Must open with `xw.App(visible=False, add_book=False)` + `display_alerts=False` + `update_links=False`; otherwise Excel opens visibly with "Update links" dialog blocking automation
 
 ---
 

@@ -49,10 +49,10 @@ async def handle_start(message) -> dict[str, str]:
 async def _set_commands(bot: Bot) -> None:
     user_commands = [
         BotCommand(command="start", description="Начать работу"),
+        BotCommand(command="getaccess", description="Запросить доступ"),
         BotCommand(command="cancel", description="Отменить"),
     ]
     admin_commands = user_commands + [
-        BotCommand(command="adduser", description="Добавить пользователя"),
         BotCommand(command="removeuser", description="Удалить пользователя"),
         BotCommand(command="listusers", description="Список пользователей"),
         BotCommand(command="recover", description="Восстановление после сбоев"),

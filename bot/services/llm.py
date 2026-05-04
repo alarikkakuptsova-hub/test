@@ -9,7 +9,7 @@ import httpx
 from bot.config import config
 from bot.locks import stt_llm_lock
 
-OLLAMA_MODEL = "qwen2.5"
+OLLAMA_MODEL = "qwen2.5:7b"
 FALLBACK_RESULT = {
     "product_type": None,
     "params": {},
@@ -23,6 +23,10 @@ PRODUCT_REECHED_CEILINGS = "Реечные потолки"
 PRODUCT_BALCONIES = "Балконы / ограждения"
 PRODUCT_AC_BOXES = "Короба кондиционеров"
 PRODUCT_SMOKE_PASSAGES = "Незадымляемые переходы"
+
+# Только эти два продукта имеют поле "материал" и только из этих материалов
+ALLOWED_MATERIALS = frozenset({"черный металл", "оцинкованный металл"})
+PRODUCTS_WITH_MATERIAL = frozenset({PRODUCT_BALCONIES, PRODUCT_REECHED_FACADES})
 
 PARAM_MAP: dict[str, dict[str, tuple[str, str]]] = {
     PRODUCT_REECHED_FACADES: {
@@ -94,8 +98,21 @@ def _build_prompt(text: str, product_type: str | None) -> str:
         f"Known product types: {catalog}. "
         f"Preferred product type: {product_hint}. "
         "If product is unknown, return product_type as null. "
+        "For products with material field, normalize: "
+        "'оцинковка'/'цинк'/'оцинкованный' → 'оцинкованный металл'; "
+        "'черный'/'чм'/'черный металл'/'чёрный' → 'черный металл'. "
+        "Always extract the material as stated by the client, even if not in the valid list. "
         f"Request text: {text}"
     )
+
+
+def is_material_supported(product_type: str | None, params: dict) -> bool:
+    if product_type not in PRODUCTS_WITH_MATERIAL:
+        return True
+    material = params.get("материал", "").strip().lower()
+    if not material:
+        return True  # пустой — будет запрошен отдельно
+    return material in ALLOWED_MATERIALS
 
 
 def _parse_response(raw_text: str) -> dict[str, Any]:

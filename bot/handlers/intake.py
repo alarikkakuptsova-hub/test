@@ -29,7 +29,12 @@ async def start_intake_flow(
     drawing_path: str | None = None,
 ) -> dict[str, Any]:
     request_id = await db.create_request(user_id=user_id)
-    extracted = await llm.extract_params(text, product_type=None)
+    try:
+        extracted = await llm.extract_params(text, product_type=None)
+    except Exception:
+        await db.log_failure(user_id, request_id, "llm")
+        await db.update_request(request_id, "error", error_type="llm")
+        return {"status": "error", "error_type": "llm", "request_id": request_id, "retry_action": RETRY_BUTTON_TEXT}
 
     if extracted["product_type"] is None:
         await db.update_request(request_id, "completed", product_type=None)
@@ -62,6 +67,12 @@ async def continue_after_params(user_id: int, state: FSMContext) -> dict[str, An
     drawing_path = data.get("drawing_path")
     request_id = int(data["request_id"])
 
+    if not llm.is_material_supported(product_type, params):
+        material = params.get("материал", "")
+        await db.update_request(request_id, "completed", product_type=product_type)
+        await state.clear()
+        return {"status": "unsupported_material", "material": material}
+
     contact = await contacts.search_contact(contact_name)
     if contact is None:
         contact_id = await contacts.create_contact(contact_name, contact_phone)
@@ -82,7 +93,7 @@ async def continue_after_params(user_id: int, state: FSMContext) -> dict[str, An
     await state.update_data(contact_row=row)
 
     step_result = await _run_step(user_id, request_id, "yougile", yougile.create_card, product_type, contact_name, params)
-    if step_result is not None:
+    if isinstance(step_result, dict):
         return step_result
 
     manager_result = await _run_step(user_id, request_id, "yougile", yougile.create_manager_task, contact_name, product_type)
@@ -147,7 +158,14 @@ async def _run_step(user_id: int, request_id: int, error_type: str, func, *args)
 
 async def _send_intake_response(message: Message, result: dict) -> None:
     status = result.get("status")
-    if status == "nonstandard":
+    if status == "unsupported_material":
+        material = result.get("material", "")
+        await message.answer(
+            f"⚠️ Материал «{material}» мы не производим.\n"
+            "Работаем только с чёрным металлом и оцинкованным.\n"
+            "Уточните материал и отправьте заявку заново."
+        )
+    elif status == "nonstandard":
         await message.answer("⚠️ Нестандартный запрос. Администратор уведомлён.")
     elif status == "need_params":
         missing = result.get("missing", [])
