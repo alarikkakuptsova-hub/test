@@ -35,21 +35,22 @@ async def test_create_card_uses_product_column_map(monkeypatch):
     session = FakeSession()
     monkeypatch.setattr(yougile, "_get_session", lambda: session)
 
-    task_id = await yougile.create_card("Балконы / ограждения", "ООО Ромашка", {"длина": "2м"})
+    task_id = await yougile.create_card("Балконы / ограждения", "ООО Ромашка", "ЖК Тест", {"длина": "2м"})
 
     assert task_id == "task-123"
     assert session.calls[0][1]["columnId"] == yougile.COLUMN_MAP["Балконы / ограждения"]
+    assert session.calls[0][1]["title"] == "ЖК Тест — Балконы / ограждения"
 
 
 @pytest.mark.asyncio
-async def test_create_manager_task_uses_manager_board(monkeypatch):
+async def test_create_manager_task_uses_manager_column(monkeypatch):
     session = FakeSession()
     monkeypatch.setattr(yougile, "_get_session", lambda: session)
 
     task_id = await yougile.create_manager_task("ООО Ромашка", "Реечные фасады")
 
     assert task_id == "task-123"
-    assert session.calls[0][1]["columnId"] == yougile.MANAGER_BOARD_ID
+    assert session.calls[0][1]["columnId"] == yougile.MANAGER_COLUMN_ID
 
 
 def test_api_key_not_logged_or_returned():

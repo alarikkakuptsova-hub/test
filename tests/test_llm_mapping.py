@@ -44,6 +44,8 @@ async def test_extract_params_mock(monkeypatch):
         "missing": ["материал"],
         "client_name": "Иван",
         "client_phone": "+79990000000",
+        "object_name": None,
+        "quantity": None,
     }
 
 
@@ -59,4 +61,6 @@ async def test_extract_params_invalid_json(monkeypatch):
         "missing": [],
         "client_name": None,
         "client_phone": None,
+        "object_name": None,
+        "quantity": None,
     }

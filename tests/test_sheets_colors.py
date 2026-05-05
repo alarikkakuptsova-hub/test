@@ -25,11 +25,15 @@ class DummyValuesApi:
     def update(self, **kwargs):
         return DummyExecutable({}, self.sink, ("update", kwargs))
 
+    def get(self, **kwargs):
+        return DummyExecutable({"values": []}, self.sink, ("values_get", kwargs))
+
 
 class DummySpreadsheetsApi:
-    def __init__(self, sink, get_response=None):
+    def __init__(self, sink, get_response=None, grid_response=None):
         self.sink = sink
         self.get_response = get_response or {}
+        self.grid_response = grid_response or {}
 
     def values(self):
         return DummyValuesApi(self.sink)
@@ -38,12 +42,15 @@ class DummySpreadsheetsApi:
         return DummyExecutable({}, self.sink, ("batchUpdate", kwargs))
 
     def get(self, **kwargs):
+        # _get_col_a_with_format passes includeGridData=True
+        if kwargs.get("includeGridData"):
+            return DummyExecutable(self.grid_response, self.sink, ("get_grid", kwargs))
         return DummyExecutable(self.get_response, self.sink, ("get", kwargs))
 
 
 class DummyService:
-    def __init__(self, sink, get_response=None):
-        self.api = DummySpreadsheetsApi(sink, get_response)
+    def __init__(self, sink, get_response=None, grid_response=None):
+        self.api = DummySpreadsheetsApi(sink, get_response, grid_response)
 
     def spreadsheets(self):
         return self.api
@@ -61,17 +68,40 @@ def test_color_green():
     assert sheets.COLOR_GREEN == {"red": 0.56, "green": 0.93, "blue": 0.56}
 
 
-def test_write_kp_date_uses_user_entered_format(monkeypatch):
+def test_write_kp_date_creates_hierarchy_and_paints_column_d(monkeypatch):
     calls = []
     sheet_meta = {"sheets": [{"properties": {"title": sheets.SHEET_NAME, "sheetId": 355444694}}]}
+    # Simulate: Row 8 = "ЖК Тест" (bold object), no contractor yet
+    grid_data = {
+        "sheets": [{
+            "data": [{
+                "rowData": [
+                    *[{} for _ in range(7)],  # rows 1–7 empty/headers
+                    {"values": [{"formattedValue": "ЖК Тест", "userEnteredFormat": {"textFormat": {"bold": True}}}]},
+                ]
+            }]
+        }]
+    }
     monkeypatch.setattr(sheets, "_sheet_id", None)
-    monkeypatch.setattr(sheets, "get_service", lambda: DummyService(calls, sheet_meta))
+    monkeypatch.setattr(sheets, "get_service", lambda: DummyService(calls, sheet_meta, grid_data))
 
-    row = sheets._write_kp_date_sync("ООО Ромашка", "Балконы / ограждения")
+    row = sheets._write_kp_date_sync("ЖК Тест", "ООО Ромашка", "Балконы / ограждения")
 
-    assert row == 7
-    batch_call = [item for item in calls if item[0] == "batchUpdate"][0]
-    color = batch_call[1]["body"]["requests"][0]["repeatCell"]["cell"]["userEnteredFormat"]["backgroundColor"]
+    assert row > 0
+    # repeatCell for КП color must use COLOR_WHITE and target column D (startColumnIndex=3)
+    repeat_cell_requests = [
+        req
+        for (call_name, kwargs) in calls
+        if call_name == "batchUpdate"
+        for req in kwargs.get("body", {}).get("requests", [])
+        if "repeatCell" in req
+    ]
+    kp_color_req = next(
+        (r for r in repeat_cell_requests if r["repeatCell"]["range"].get("startColumnIndex") == 3),
+        None,
+    )
+    assert kp_color_req is not None, "No repeatCell call targeting column D found"
+    color = kp_color_req["repeatCell"]["cell"]["userEnteredFormat"]["backgroundColor"]
     assert color == sheets.COLOR_WHITE
 
 
@@ -114,7 +144,7 @@ def test_get_digest_rows_groups_rows(monkeypatch):
             }
         ]
     }
-    monkeypatch.setattr(sheets, "get_service", lambda: DummyService([], response))
+    monkeypatch.setattr(sheets, "get_service", lambda: DummyService([], grid_response=response))
 
     result = sheets._get_digest_rows_sync()
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import tempfile
 import time
@@ -7,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from aiogram import Bot, F, Router
+
+logger = logging.getLogger(__name__)
 from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
@@ -20,6 +23,15 @@ from bot.states import IntakeForm
 router = Router()
 
 RETRY_BUTTON_TEXT = "🔄 Повторить незавершённые шаги"
+
+PARAM_QUESTION: dict[str, str] = {
+    "object_name": "Для какого объекта расчёт? (название ЖК или объекта)",
+    "quantity": "Какое количество единиц?",
+}
+
+
+def _question_for(param_name: str) -> str:
+    return PARAM_QUESTION.get(param_name, f"Укажите: {param_name}")
 
 
 async def start_intake_flow(
@@ -40,20 +52,28 @@ async def start_intake_flow(
         await db.update_request(request_id, "completed", product_type=None)
         return {"status": "nonstandard", "request_id": request_id}
 
+    missing = list(extracted["missing"])
+    if not extracted.get("object_name"):
+        missing.append("object_name")
+    if not extracted.get("quantity"):
+        missing.append("quantity")
+
     await state.update_data(
         request_id=request_id,
         product_type=extracted["product_type"],
         params=extracted["params"],
-        missing=extracted["missing"],
+        missing=missing,
         client_name=extracted.get("client_name"),
         client_phone=extracted.get("client_phone"),
+        object_name=extracted.get("object_name"),
+        quantity=extracted.get("quantity"),
         retry_counts={},
         drawing_path=drawing_path,
         state_updated_at=time.time(),
     )
 
-    if extracted["missing"]:
-        return {"status": "need_params", "missing": extracted["missing"]}
+    if missing:
+        return {"status": "need_params", "missing": missing}
 
     return await continue_after_params(user_id, state)
 
@@ -62,6 +82,8 @@ async def continue_after_params(user_id: int, state: FSMContext) -> dict[str, An
     data = await state.get_data()
     contact_name = data.get("client_name") or "Клиент"
     contact_phone = data.get("client_phone")
+    object_name = data.get("object_name") or "Объект не указан"
+    quantity = data.get("quantity")
     product_type = data["product_type"]
     params = data["params"]
     drawing_path = data.get("drawing_path")
@@ -86,19 +108,15 @@ async def continue_after_params(user_id: int, state: FSMContext) -> dict[str, An
     if step_result is not None:
         return step_result
 
-    row_result = await _run_step(user_id, request_id, "sheets", sheets.write_kp_date, contact_name, product_type)
+    row_result = await _run_step(user_id, request_id, "sheets", sheets.write_kp_date, object_name, contact_name, product_type, params)
     if isinstance(row_result, dict):
         return row_result
     row = int(row_result)
     await state.update_data(contact_row=row)
 
-    step_result = await _run_step(user_id, request_id, "yougile", yougile.create_card, product_type, contact_name, params)
+    step_result = await _run_step(user_id, request_id, "yougile", yougile.create_card, product_type, contact_name, object_name, params)
     if isinstance(step_result, dict):
         return step_result
-
-    manager_result = await _run_step(user_id, request_id, "yougile", yougile.create_manager_task, contact_name, product_type)
-    if isinstance(manager_result, dict):
-        return manager_result
 
     await db.update_request(request_id, "completed", product_type=product_type, contact_id=contact_id)
     return {"status": "completed", "request_id": request_id, "pdf_path": pdf_path, "row": row}
@@ -115,14 +133,22 @@ async def answer_missing_param(state: FSMContext, answer: str) -> dict[str, Any]
 
     param_name = missing[0]
     retry_counts[param_name] = retry_counts.get(param_name, 0) + 1
-    params[param_name] = answer
     missing.pop(0)
+
+    extra: dict[str, Any] = {}
+    if param_name == "object_name":
+        extra["object_name"] = answer
+    elif param_name == "quantity":
+        extra["quantity"] = answer
+    else:
+        params[param_name] = answer
 
     await state.update_data(
         params=params,
         missing=missing,
         retry_counts=retry_counts,
         state_updated_at=time.time(),
+        **extra,
     )
     return {"status": "ready" if not missing else "need_params", "missing": missing, "params": params}
 
@@ -146,6 +172,7 @@ async def _run_step(user_id: int, request_id: int, error_type: str, func, *args)
     try:
         return await func(*args)
     except Exception:
+        logger.exception("Step '%s' failed for request_id=%s user_id=%s", error_type, request_id, user_id)
         await db.log_failure(user_id, request_id, error_type)
         await db.update_request(request_id, "error", error_type=error_type)
         return {
@@ -170,7 +197,7 @@ async def _send_intake_response(message: Message, result: dict) -> None:
     elif status == "need_params":
         missing = result.get("missing", [])
         if missing:
-            await message.answer(f"Укажите: {missing[0]}")
+            await message.answer(_question_for(missing[0]))
     elif status == "completed":
         await message.answer("✅ Заявка принята.")
     elif status == "error":
@@ -190,7 +217,7 @@ async def on_cancel(message: Message, state: FSMContext) -> None:
 async def on_waiting_param(message: Message, state: FSMContext) -> None:
     result = await answer_missing_param(state, message.text or "")
     if result["status"] == "need_params" and result.get("missing"):
-        await message.answer(f"Укажите: {result['missing'][0]}")
+        await message.answer(_question_for(result["missing"][0]))
     else:
         final = await continue_after_params(message.from_user.id, state)
         await _send_intake_response(message, final)

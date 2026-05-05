@@ -26,7 +26,7 @@ Technical architecture overview for AI agents. Helps agents understand HOW the s
 - **Why:** CRM already exists there; API provides cell read/write and background color control needed for color-coded planning logic
 
 **YouGile:** REST API (aiohttp)
-- **Why:** Task tracking system already in use; API creates product cards and manager tasks
+- **Why:** Task tracking system already in use; API creates product cards per order
 
 **Constraints:** Windows server, 8 GB RAM. STT and LLM run sequentially (not simultaneously) to stay within memory budget.
 
@@ -49,7 +49,7 @@ Technical architecture overview for AI agents. Helps agents understand HOW the s
 │   ├── llm.py             # Ollama client, JSON extraction prompt
 │   ├── excel.py           # xlwings: fill calculator, insert drawing, export PDF
 │   ├── sheets.py          # Google Sheets: read plan, write cells, set colors
-│   ├── yougile.py         # YouGile REST: create cards and tasks
+│   ├── yougile.py         # YouGile REST: create product cards
 │   ├── contacts.py        # SQLite contacts CRUD
 │   └── digest.py          # digest builder: read sheets, format message
 ├── calculators/           # Excel .xlsx files (not committed to git — large binaries)
@@ -60,7 +60,7 @@ Technical architecture overview for AI agents. Helps agents understand HOW the s
 │   └── ac_covers.xlsx
 ├── data/
 │   ├── contacts.db        # SQLite database (not committed)
-│   └── tmp/               # temp PDFs and drawings before send
+│   └── tmp/               # temp PDFs and drawings
 ├── tests/
 ├── .env                   # secrets (not committed)
 ├── .env.example
@@ -85,7 +85,7 @@ Technical architecture overview for AI agents. Helps agents understand HOW the s
 ## External Integrations
 
 **Telegram Bot API**
-- **Purpose:** Primary interface — receive messages, send PDFs, inline keyboards for digest
+- **Purpose:** Primary interface — receive messages, send responses, inline keyboards for digest
 - **Auth method:** `BOT_TOKEN` env var; aiogram manages long-polling
 
 **Google Sheets API**
@@ -95,7 +95,7 @@ Technical architecture overview for AI agents. Helps agents understand HOW the s
 - **Tab sheetId:** `355444694` for "План МОП по СО (копия)" — resolved dynamically by name via `_get_sheet_id()` in sheets.py
 
 **YouGile REST API**
-- **Purpose:** Create product cards in "База заданий" board and tasks in "Задачи Менеджер"
+- **Purpose:** Create product cards in "База заданий" board by product type
 - **Auth method:** `YOUGILE_API_KEY` env var; Bearer token header
 - **Base URL:** `https://ru.yougile.com/api-v2/`
 - **Known IDs:** see `old/project-brief.md` for board/column UUIDs
@@ -113,7 +113,7 @@ Technical architecture overview for AI agents. Helps agents understand HOW the s
 
 ## Data Flow
 
-Employee sends voice/text/image to bot → if voice: faster-whisper transcribes → LLM (Qwen2.5:7b) extracts product type + parameters + client contact as JSON → in parallel: (1) xlwings opens matching Excel calculator, fills cells, optionally inserts drawing at `МЕСТО_ЧЕРТЕЖА` named range, exports КП sheet as PDF; (2) Google Sheets API appends a row in "План МОП по СО (копия)" with today's date in "КП" column (white cell); (3) YouGile API creates product card in matching column + manager task → bot sends PDF to client and task summary to manager → bot asks "Next contact date?" with +3d/+7d/+14d/custom options → selected date written as gray cell in "Счет+Договор" column in Sheets.
+Employee sends voice/text/image to bot → if voice: faster-whisper transcribes → LLM (Qwen2.5:7b) extracts product type + parameters + client contact + **object_name** (construction site/ЖК name) + **quantity** (units) as JSON; if any field missing, bot asks follow-up questions one by one → (1) xlwings opens matching Excel calculator, fills cells, optionally inserts drawing at `МЕСТО_ЧЕРТЕЖА` named range, exports КП sheet as PDF; (2) Google Sheets API writes hierarchically in "План МОП по СО (копия)": finds/creates bold **Object row** (object_name) → finds/creates **Contractor row** (contact_name) under it → inserts **Product row** with today's date in column **D** "КП" (white cell); (3) YouGile API creates product card titled `{object_name} — {product_type}` in the matching column → bot confirms "✅ Заявка принята".
 
 Morning digest (daily at configured time): Sheets API reads "План МОП по СО (копия)" → digest builder categorizes rows into overdue / today / no plan → bot sends formatted message with inline buttons → callback handlers update cell colors (green = done, gray = rescheduled).
 

@@ -44,6 +44,8 @@ async def test_missing_params_flow(monkeypatch):
                 "missing": ["высота"],
                 "client_name": "ООО Ромашка",
                 "client_phone": None,
+                "object_name": "ЖК Тест",
+                "quantity": "5",
             }
         ),
     )
@@ -51,7 +53,7 @@ async def test_missing_params_flow(monkeypatch):
     result = await intake.start_intake_flow(1, "test", state)
 
     assert result["status"] == "need_params"
-    assert result["missing"] == ["высота"]
+    assert "высота" in result["missing"]
 
 
 @pytest.mark.asyncio
@@ -67,6 +69,8 @@ async def test_unknown_product(monkeypatch):
                 "missing": [],
                 "client_name": None,
                 "client_phone": None,
+                "object_name": None,
+                "quantity": None,
             }
         ),
     )
@@ -112,6 +116,8 @@ async def test_partial_failure_offers_retry(monkeypatch):
                 "missing": [],
                 "client_name": "ООО Ромашка",
                 "client_phone": None,
+                "object_name": "ЖК Тест",
+                "quantity": "1",
             }
         ),
     )

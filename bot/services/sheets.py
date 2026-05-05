@@ -22,9 +22,9 @@ _service: Any | None = None
 _sheet_id: int | None = None
 
 
-async def write_kp_date(contact_name: str, product_type: str) -> int:
+async def write_kp_date(object_name: str, contact_name: str, product_type: str, params: dict | None = None) -> int:
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, _write_kp_date_sync, contact_name, product_type)
+    return await loop.run_in_executor(None, _write_kp_date_sync, object_name, contact_name, product_type, params)
 
 
 async def write_next_step_date(row: int, col: int, date_str: str) -> None:
@@ -69,26 +69,61 @@ def _get_sheet_id(service: Any) -> int:
     return _sheet_id
 
 
-def _write_kp_date_sync(contact_name: str, product_type: str) -> int:
+def _write_kp_date_sync(object_name: str, contact_name: str, product_type: str, params: dict | None = None) -> int:
     service = get_service()
+    sheet_id = _get_sheet_id(service)
     today = _today_str()
-    values = [[contact_name, product_type, today]]
 
-    append_response = (
-        service.spreadsheets()
-        .values()
-        .append(
-            spreadsheetId=config.GOOGLE_SHEETS_ID,
-            range=f"{SHEET_NAME}!A:C",
-            valueInputOption="USER_ENTERED",
-            insertDataOption="INSERT_ROWS",
-            body={"values": values},
-        )
-        .execute()
+    col_a = _get_col_a_with_format(service)
+
+    # --- Find or create Object row (bold) ---
+    obj_row = next((r for r, v, b in col_a if b and v == object_name), None)
+    if obj_row is None:
+        last_row = col_a[-1][0] if col_a else 0
+        obj_row = last_row + 1
+        _insert_sheet_row(service, sheet_id, obj_row)
+        _write_cell(service, row=obj_row - 1, col=0, value=object_name)
+        _set_bold(service, sheet_id, obj_row)
+        col_a.append((obj_row, object_name, True))
+
+    # Object block ends at the next bold row (exclusive)
+    next_obj_row = next((r for r, v, b in col_a if b and r > obj_row), None)
+
+    def in_obj_block(r: int) -> bool:
+        return r > obj_row and (next_obj_row is None or r < next_obj_row)
+
+    # --- Find or create Contractor row (non-bold, within object block) ---
+    contact_row = next((r for r, v, b in col_a if not b and in_obj_block(r) and v == contact_name), None)
+    if contact_row is None:
+        last_in_block = max((r for r, v, b in col_a if in_obj_block(r)), default=obj_row)
+        contact_row = last_in_block + 1
+        _insert_sheet_row(service, sheet_id, contact_row)
+        _write_cell(service, row=contact_row - 1, col=0, value=contact_name)
+        # Shift all rows in col_a that are >= contact_row
+        col_a = [(r + 1 if r >= contact_row else r, v, b) for r, v, b in col_a]
+        col_a.append((contact_row, contact_name, False))
+
+    # Rebuild next_obj_row after possible insertion shift
+    next_obj_row_updated = next((r for r, v, b in col_a if b and r > obj_row), None)
+
+    def in_obj_block_updated(r: int) -> bool:
+        return r > obj_row and (next_obj_row_updated is None or r < next_obj_row_updated)
+
+    # --- Insert Product row after the last existing row under this contractor ---
+    last_under_contact = max(
+        (r for r, v, b in col_a if r > contact_row and in_obj_block_updated(r)),
+        default=contact_row,
     )
-    row = _extract_row_number(append_response["updates"]["updatedRange"])
-    _paint_cell(service, row=row - 1, col=2, color=COLOR_WHITE)
-    return row
+    product_row = last_under_contact + 1
+    _insert_sheet_row(service, sheet_id, product_row)
+    product_desc = _build_product_desc(product_type, params)
+    _write_cell(service, row=product_row - 1, col=0, value=product_desc)
+
+    # Write КП date in column D (index 3) — white cell
+    _write_cell(service, row=product_row - 1, col=3, value=today)
+    _paint_cell(service, row=product_row - 1, col=3, color=COLOR_WHITE)
+
+    return product_row
 
 
 def _write_next_step_date_sync(row: int, col: int, date_str: str) -> None:
@@ -214,6 +249,96 @@ def _color_equals(actual: dict[str, float] | None, expected: dict[str, float]) -
     if actual is None:
         return False
     return all(abs(actual.get(key, 0) - expected[key]) < 1e-9 for key in expected)
+
+
+def _get_col_a_with_format(service: Any) -> list[tuple[int, str, bool]]:
+    response = (
+        service.spreadsheets()
+        .get(
+            spreadsheetId=config.GOOGLE_SHEETS_ID,
+            ranges=[f"{SHEET_NAME}!A:A"],
+            includeGridData=True,
+            fields="sheets.data.rowData.values.formattedValue,sheets.data.rowData.values.userEnteredFormat.textFormat.bold",
+        )
+        .execute()
+    )
+    rows = response.get("sheets", [{}])[0].get("data", [{}])[0].get("rowData", [])
+    result: list[tuple[int, str, bool]] = []
+    for idx, row_data in enumerate(rows, start=1):
+        cells = row_data.get("values", [])
+        if not cells:
+            continue
+        cell = cells[0]
+        value = (cell.get("formattedValue") or "").strip()
+        if not value:
+            continue
+        bold = bool(cell.get("userEnteredFormat", {}).get("textFormat", {}).get("bold", False))
+        result.append((idx, value, bold))
+    return result
+
+
+def _insert_sheet_row(service: Any, sheet_id: int, before_row_1based: int) -> None:
+    row_0based = before_row_1based - 1
+    (
+        service.spreadsheets()
+        .batchUpdate(
+            spreadsheetId=config.GOOGLE_SHEETS_ID,
+            body={
+                "requests": [
+                    {
+                        "insertDimension": {
+                            "range": {
+                                "sheetId": sheet_id,
+                                "dimension": "ROWS",
+                                "startIndex": row_0based,
+                                "endIndex": row_0based + 1,
+                            },
+                            "inheritFromBefore": False,
+                        }
+                    }
+                ]
+            },
+        )
+        .execute()
+    )
+
+
+def _set_bold(service: Any, sheet_id: int, row_1based: int) -> None:
+    row_0based = row_1based - 1
+    (
+        service.spreadsheets()
+        .batchUpdate(
+            spreadsheetId=config.GOOGLE_SHEETS_ID,
+            body={
+                "requests": [
+                    {
+                        "repeatCell": {
+                            "range": {
+                                "sheetId": sheet_id,
+                                "startRowIndex": row_0based,
+                                "endRowIndex": row_0based + 1,
+                                "startColumnIndex": 0,
+                                "endColumnIndex": 1,
+                            },
+                            "cell": {"userEnteredFormat": {"textFormat": {"bold": True}}},
+                            "fields": "userEnteredFormat.textFormat.bold",
+                        }
+                    }
+                ]
+            },
+        )
+        .execute()
+    )
+
+
+def _build_product_desc(product_type: str, params: dict | None) -> str:
+    if not params:
+        return product_type
+    key_params = {k: v for k, v in params.items() if k in ("длина", "высота", "ширина", "количество")}
+    if not key_params:
+        return product_type
+    parts = ", ".join(f"{k} {v}" for k, v in key_params.items())
+    return f"{product_type} ({parts})"
 
 
 def _column_letter(number: int) -> str:

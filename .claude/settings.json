@@ -1,3 +1,18 @@
 {
-  "allowedTools": ["Read", "Glob", "Grep"]
+  "allowedTools": ["Read", "Glob", "Grep"],
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "agent",
+            "prompt": "PostToolUse hook fired. Input JSON: $ARGUMENTS\n\nStep 1: Extract tool_input.file_path from the JSON.\nStep 2: If the path does NOT end in '.py', output 'Skipping: not a Python file' and stop immediately.\nStep 3: If it IS a .py file, read the file and do a concise code review:\n- Obvious bugs or logic errors\n- Security issues (OWASP basics: injection, insecure data handling, hardcoded secrets)\n- Adherence to project patterns in .claude/skills/project-knowledge/references/patterns.md (FSM usage, async/executor for blocking calls, Google Sheets color rules)\nOutput: bullet list of actionable issues (3-5 max), or 'LGTM' if clean.",
+            "timeout": 60,
+            "statusMessage": "Code review in progress..."
+          }
+        ]
+      }
+    ]
+  }
 }

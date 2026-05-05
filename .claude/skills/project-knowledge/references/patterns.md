@@ -25,6 +25,9 @@ Cell background colors carry business meaning — never set them arbitrarily:
 - **Gray + date** = next step planned (written after employee picks a date)
 - **Green** = manager confirmed done via digest button (written on callback)
 
+### Intake FSM: special fields vs params dict
+`object_name` and `quantity` are stored as **dedicated FSM state keys**, not inside the `params` dict. When `answer_missing_param()` processes these fields, it writes them via `extra` kwargs directly into FSM state. All other product parameters go into `params`. `PARAM_QUESTION` dict in `bot/handlers/intake.py` maps these field names to human-readable follow-up questions; `_question_for()` falls back to the raw field name if missing.
+
 ### YouGile column routing
 Product type → column UUID mapping is static config (loaded from env or a config dict), not discovered at runtime. See `old/project-brief.md` for all UUIDs.
 
@@ -85,10 +88,18 @@ Product type → column UUID mapping is static config (loaded from env or a conf
 
 ### Google Sheets CRM flow after КП
 
-1. Bot writes today's date in "КП" column → white cell (= completed)
-2. Bot asks: "When to plan Счет и Договор?"
-3. Options: `+3 days` / `+7 days` / `+14 days` / `Custom date`
-4. Bot writes chosen date in "Счет+Договор" column → gray cell (= planned)
+The sheet "План МОП по СО (копия)" uses a 3-level hierarchy in column A:
+- **Object row** (bold) — construction site name, e.g. "ЖК Семейный"
+- **Contractor row** (non-bold) — company/client name, e.g. "ООО Ромашка"
+- **Product row** (non-bold) — product description, e.g. "Балконы / ограждения"
+
+When writing a new order:
+1. Bot finds (or creates) the Object row matching `object_name` — inserts as bold at end if missing
+2. Bot finds (or creates) the Contractor row under that object — inserts as non-bold if missing
+3. Bot inserts a new Product row under the contractor with today's date in column **D** "КП" → white cell (= completed)
+4. Bot asks: "When to plan Счет и Договор?"
+5. Options: `+3 days` / `+7 days` / `+14 days` / `Custom date`
+6. Bot writes chosen date in "Счет+Договор" column → gray cell (= planned)
 
 ### Morning digest logic
 
@@ -98,6 +109,15 @@ Product type → column UUID mapping is static config (loaded from env or a conf
 - `✅ Выполнено` → cell turns green
 - `📅 Перенести` → bot asks new date → gray cell updated with new date
 - `📅 Назначить` (no-plan items) → bot asks step type + date → gray cell created
+
+### YouGile card format
+
+Each new order creates one card:
+- **Title:** `{object_name} — {product_type}` (e.g. `ЖК Семейный — Балконы / ограждения`)
+- **Column:** determined by product_type → column UUID mapping (see table below)
+- **Description:** contact name + product type + params list
+
+No separate "manager task" is created in YouGile. Manager follow-up is tracked in Google Sheets (gray cells in the plan).
 
 ### Product → YouGile column mapping
 
@@ -110,5 +130,3 @@ Product type → column UUID mapping is static config (loaded from env or a conf
 | Незадымляемые переходы | `e9190aa0-096d-4a07-8280-fc918168209c` |
 | Ограждение СВАРКА | `3200a208-dff6-49d1-810e-be3081848f89` |
 | КАЛЬКУЛЯТОРЫ | `04bf7880-997f-4c42-819e-92c9bb7824ab` |
-
-**Manager board:** Задачи Менеджер — `ec7be52f-4133-4e3a-9af0-ba8007afce85`

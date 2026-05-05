@@ -424,3 +424,22 @@ Ollama was installed but needs to be updated before LLM-dependent flows can be t
 2. Verify `ollama serve` responds at `http://localhost:11434`
 3. Send a test text order through the bot and confirm PDF + Sheets + YouGile flow
 4. Record final PASS/FAIL per integration in this entry
+
+---
+
+## Improvements batch (2026-05-05)
+
+**Status:** Done
+**Agent:** main agent
+
+**Summary:** Four pipeline improvements implemented and verified (61 tests passing):
+1. LLM now extracts `object_name` and `quantity` in addition to existing fields.
+2. Intake FSM asks "Для какого объекта расчёт?" / "Какое количество единиц?" when these fields are missing; they are stored as dedicated FSM state keys, not inside `params`.
+3. YouGile card title changed to `{object_name} — {product_type}`.
+4. Google Sheets writes hierarchically: bold Object row → Contractor row → Product row with КП date in column D (white cell).
+
+Documentation updated: `architecture.md`, `patterns.md`, `docs/request-flow.md` — cleaned of manager-task remnants, PDF-send fiction, and O→P block marked as planned.
+
+Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-reviewer agent on every .py edit) + mandatory `/done` rule in `CLAUDE.md`.
+
+**Phase status:** `work/phase-1-mop/` remains open. Task 18 is still `in_progress` — blocked on Ollama. Code, tests, and docs are green. Live end-to-end QA (LLM → PDF → Sheets → YouGile) deferred until Ollama is updated and `ollama serve` is confirmed reachable.

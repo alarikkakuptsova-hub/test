@@ -19,6 +19,7 @@ COLUMN_MAP = {
     PRODUCT_SMOKE_PASSAGES: "e9190aa0-096d-4a07-8280-fc918168209c",
 }
 MANAGER_BOARD_ID = "ec7be52f-4133-4e3a-9af0-ba8007afce85"
+MANAGER_COLUMN_ID = "34c221f0-7f56-46e8-a354-b911b6a4b202"  # Планирование задач
 YOUGILE_BASE_URL = "https://ru.yougile.com/api-v2"
 
 _session: aiohttp.ClientSession | None = None
@@ -36,13 +37,13 @@ def _get_session() -> aiohttp.ClientSession:
     return _session
 
 
-async def create_card(product_type: str, contact_name: str, params: dict) -> str:
+async def create_card(product_type: str, contact_name: str, object_name: str, params: dict) -> str:
     column_id = COLUMN_MAP.get(product_type)
     if column_id is None:
         raise ValueError(f"Unknown product: {product_type}")
 
     payload = {
-        "title": f"{contact_name} — {product_type}",
+        "title": f"{object_name} — {product_type}",
         "columnId": column_id,
         "description": _build_description(contact_name, product_type, params),
     }
@@ -52,7 +53,7 @@ async def create_card(product_type: str, contact_name: str, params: dict) -> str
 async def create_manager_task(contact_name: str, product_type: str) -> str:
     payload = {
         "title": f"Связаться: {contact_name}",
-        "columnId": MANAGER_BOARD_ID,
+        "columnId": MANAGER_COLUMN_ID,
         "description": f"Новый запрос по продукту: {product_type}",
     }
     return await _create_task(payload)

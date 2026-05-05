@@ -16,6 +16,8 @@ FALLBACK_RESULT = {
     "missing": [],
     "client_name": None,
     "client_phone": None,
+    "object_name": None,
+    "quantity": None,
 }
 
 PRODUCT_REECHED_FACADES = "Реечные фасады"
@@ -94,10 +96,12 @@ def _build_prompt(text: str, product_type: str | None) -> str:
     catalog = ", ".join(PARAM_MAP)
     return (
         "You extract structured order parameters from Russian construction requests. "
-        "Return only JSON with keys: product_type, params, missing, client_name, client_phone. "
+        "Return only JSON with keys: product_type, params, missing, client_name, client_phone, object_name, quantity. "
         f"Known product types: {catalog}. "
         f"Preferred product type: {product_hint}. "
         "If product is unknown, return product_type as null. "
+        "object_name: name of the construction site or residential complex (e.g. 'ЖК Семейный'). "
+        "quantity: number of units requested (integer or null). "
         "For products with material field, normalize: "
         "'оцинковка'/'цинк'/'оцинкованный' → 'оцинкованный металл'; "
         "'черный'/'чм'/'черный металл'/'чёрный' → 'черный металл'. "
@@ -127,6 +131,8 @@ def _parse_response(raw_text: str) -> dict[str, Any]:
     result["params"] = payload.get("params") if isinstance(payload.get("params"), dict) else {}
     result["client_name"] = payload.get("client_name")
     result["client_phone"] = payload.get("client_phone")
+    result["object_name"] = payload.get("object_name") or None
+    result["quantity"] = payload.get("quantity") or None
 
     missing = payload.get("missing")
     if isinstance(missing, list):
