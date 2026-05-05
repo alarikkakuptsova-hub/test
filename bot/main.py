@@ -4,6 +4,7 @@ import asyncio
 import logging
 
 from aiogram import Bot, Dispatcher, Router
+from aiogram.exceptions import TelegramNetworkError
 from aiogram.filters import Command
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault
@@ -41,7 +42,15 @@ def _build_start_router() -> Router:
 
 
 async def handle_start(message) -> dict[str, str]:
-    text = "Бот запущен. Можно отправлять заявку."
+    text = (
+        "Бот запущен. Можно отправлять заявку.\n\n"
+        "Поддерживаемые продукты:\n"
+        "• Балконы / ограждения\n"
+        "• Незадымляемые переходы\n"
+        "• Реечные потолки\n"
+        "• Реечные фасады\n"
+        "• Короба кондиционеров"
+    )
     await message.answer(text)
     return {"status": "ok", "text": text}
 
@@ -74,8 +83,17 @@ async def run_bot() -> None:
     bot, dp, scheduler = await create_runtime()
     try:
         scheduler.start()
-        await _set_commands(bot)
-        await dp.start_polling(bot)
+        try:
+            await _set_commands(bot)
+        except TelegramNetworkError:
+            logger.warning("Failed to set bot commands due to Telegram network error; continuing to polling")
+        while True:
+            try:
+                await dp.start_polling(bot)
+                break
+            except TelegramNetworkError:
+                logger.warning("Telegram network error during polling startup; retrying in 3 seconds")
+                await asyncio.sleep(3)
     finally:
         await shutdown_runtime(bot, scheduler)
 

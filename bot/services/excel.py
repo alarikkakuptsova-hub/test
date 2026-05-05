@@ -2,6 +2,7 @@
 
 import asyncio
 import subprocess
+import tempfile
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,11 @@ try:
     import xlwings as xw
 except Exception:  # pragma: no cover - depends on local Excel/xlwings installation
     xw = None
+
+try:
+    import fitz
+except Exception:  # pragma: no cover - depends on local PyMuPDF installation
+    fitz = None
 
 from bot.config import config
 from bot.locks import excel_lock
@@ -43,6 +49,13 @@ ORDER_META_LABELS: dict[str, str] = {
 TITLE_CELL = ("КП", "A6")
 TERMS_DELIVERY_NUMBER_CELL = ("КП", "A70")
 TERMS_DELIVERY_TEXT_CELL = ("КП", "B70")
+DELIVERY_CITY_CELLS: dict[str, tuple[str, str]] = {
+    PRODUCT_BALCONIES: ("Балконы", "B1"),
+    PRODUCT_SMOKE_PASSAGES: ("Балконы", "D1"),
+    PRODUCT_REECHED_CEILINGS: ("Потолки", "C2"),
+    PRODUCT_REECHED_FACADES: ("Фасады", "C2"),
+    PRODUCT_AC_BOXES: ("Короба", "B1"),
+}
 
 
 async def fill_and_export(
@@ -52,6 +65,7 @@ async def fill_and_export(
     output_pdf: str,
     order_meta: dict[str, Any] | None = None,
 ) -> None:
+    await _sync_calculator(product_type, params)
     _resolve_calculator_path(product_type)
 
     async with excel_lock:
@@ -87,9 +101,14 @@ def _fill_sync(
         workbook = app.books.open(str(calculator_path), update_links=False)
         try:
             _fill_params(workbook, product_type, params)
-            _write_order_meta(workbook, order_meta or {})
-            if drawing_path:
-                _insert_drawing(workbook, drawing_path)
+            _write_order_meta(workbook, product_type, order_meta or {})
+            prepared_drawing, temp_asset = _prepare_drawing_asset(drawing_path)
+            try:
+                if prepared_drawing:
+                    _insert_drawing(workbook, prepared_drawing)
+            finally:
+                if temp_asset is not None and temp_asset.exists():
+                    temp_asset.unlink()
             workbook.sheets["КП"].api.ExportAsFixedFormat(0, str(output_path))
         finally:
             workbook.api.Close(SaveChanges=False)
@@ -98,14 +117,46 @@ def _fill_sync(
 
 
 def _resolve_calculator_path(product_type: str) -> Path:
-    filename = CALCULATOR_FILES.get(product_type)
-    if filename is None:
-        raise ValueError(f"Unknown product: {product_type}")
-
-    calculator_path = (Path(config.CALCULATORS_DIR) / filename).resolve()
+    calculator_path = _calculator_local_path(product_type)
     if not calculator_path.exists():
         raise FileNotFoundError(f"Calculator file not found: {calculator_path}")
     return calculator_path
+
+
+def _calculator_local_path(product_type: str) -> Path:
+    filename = CALCULATOR_FILES.get(product_type)
+    if filename is None:
+        raise ValueError(f"Unknown product: {product_type}")
+    return (Path(config.CALCULATORS_DIR) / filename).resolve()
+
+
+def _resolve_calculator_sync_product(product_type: str, params: dict[str, Any]) -> str:
+    if product_type != PRODUCT_BALCONIES:
+        return product_type
+
+    length_value = params.get("длина")
+    length_mm = _parse_dimension_mm(length_value)
+    if length_mm is not None and length_mm > 4000:
+        return PRODUCT_SMOKE_PASSAGES
+    return product_type
+
+
+def _parse_dimension_mm(value: Any) -> int | None:
+    if value in (None, ""):
+        return None
+    digits = "".join(ch for ch in str(value) if ch.isdigit())
+    if not digits:
+        return None
+    return int(digits)
+
+
+async def _sync_calculator(product_type: str, params: dict[str, Any]) -> dict[str, Any]:
+    sync_product = _resolve_calculator_sync_product(product_type, params)
+    local_path = _calculator_local_path(sync_product)
+
+    from bot.services import yougile
+
+    return await yougile.sync_calculator_file(local_path, sync_product)
 
 
 def _fill_params(workbook: Any, product_type: str, params: dict[str, Any]) -> None:
@@ -117,10 +168,11 @@ def _fill_params(workbook: Any, product_type: str, params: dict[str, Any]) -> No
         workbook.sheets[sheet_name].range(cell_name).value = value
 
 
-def _write_order_meta(workbook: Any, order_meta: dict[str, Any]) -> None:
+def _write_order_meta(workbook: Any, product_type: str, order_meta: dict[str, Any]) -> None:
     if not order_meta:
         return
 
+    _write_delivery_city(workbook, product_type, order_meta)
     _write_title_and_delivery(workbook, order_meta)
 
     for key, value in order_meta.items():
@@ -130,6 +182,16 @@ def _write_order_meta(workbook: Any, order_meta: dict[str, Any]) -> None:
         sheet = workbook.sheets[sheet_name]
         sheet.range(label_cell).value = ORDER_META_LABELS[key]
         sheet.range(value_cell).value = value
+
+
+def _write_delivery_city(workbook: Any, product_type: str, order_meta: dict[str, Any]) -> None:
+    delivery_city = order_meta.get("delivery_city")
+    target = DELIVERY_CITY_CELLS.get(product_type)
+    if not delivery_city or target is None:
+        return
+
+    sheet_name, cell_name = target
+    workbook.sheets[sheet_name].range(cell_name).value = delivery_city
 
 
 def _write_title_and_delivery(workbook: Any, order_meta: dict[str, Any]) -> None:
@@ -158,6 +220,32 @@ def _insert_drawing(workbook: Any, drawing_path: str) -> None:
         width=anchor.width,
         height=anchor.height,
     )
+
+
+def _prepare_drawing_asset(drawing_path: str | None) -> tuple[str | None, Path | None]:
+    if not drawing_path:
+        return None, None
+
+    source = Path(drawing_path)
+    if source.suffix.lower() != ".pdf":
+        return str(source), None
+    return _render_pdf_first_page(source)
+
+
+def _render_pdf_first_page(pdf_path: Path) -> tuple[str, Path]:
+    if fitz is None:
+        raise RuntimeError("PyMuPDF is unavailable. Install PyMuPDF to use PDF drawings.")
+
+    with fitz.open(pdf_path) as doc:
+        if doc.page_count == 0:
+            raise ValueError(f"PDF drawing has no pages: {pdf_path}")
+        page = doc.load_page(0)
+        pix = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+        temp_path = Path(tmp.name)
+    pix.save(temp_path)
+    return str(temp_path), temp_path
 
 
 def _kill_excel() -> None:

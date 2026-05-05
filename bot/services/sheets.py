@@ -14,18 +14,34 @@ COLOR_TOLERANCE = 0.01
 
 SHEET_NAME = "План МОП по СО (копия)"
 STEP_COLUMN_MAP = {
-    "Счет+Договор": 5,
-    "Монтаж": 6,
-    "Другое": 7,
+    "Счет+Договор": 6,
+    "Монтаж": 7,
+    "Другое": 8,
 }
+
+STEP_LABEL_BY_COLUMN = {value: key for key, value in STEP_COLUMN_MAP.items()}
 
 _service: Any | None = None
 _sheet_id: int | None = None
 
 
-async def write_kp_date(object_name: str, contact_name: str, product_type: str, params: dict | None = None) -> int:
+async def write_kp_date(
+    object_name: str,
+    contact_name: str,
+    product_type: str,
+    params: dict | None = None,
+    delivery_city: str | None = None,
+) -> int:
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, _write_kp_date_sync, object_name, contact_name, product_type, params)
+    return await loop.run_in_executor(
+        None,
+        _write_kp_date_sync,
+        object_name,
+        contact_name,
+        product_type,
+        params,
+        delivery_city,
+    )
 
 
 async def write_next_step_date(row: int, col: int, date_str: str) -> None:
@@ -70,7 +86,13 @@ def _get_sheet_id(service: Any) -> int:
     return _sheet_id
 
 
-def _write_kp_date_sync(object_name: str, contact_name: str, product_type: str, params: dict | None = None) -> int:
+def _write_kp_date_sync(
+    object_name: str,
+    contact_name: str,
+    product_type: str,
+    params: dict | None = None,
+    delivery_city: str | None = None,
+) -> int:
     service = get_service()
     sheet_id = _get_sheet_id(service)
     today = _today_str()
@@ -119,10 +141,12 @@ def _write_kp_date_sync(object_name: str, contact_name: str, product_type: str, 
     _insert_sheet_row(service, sheet_id, product_row)
     product_desc = _build_product_desc(product_type, params)
     _write_cell(service, row=product_row - 1, col=0, value=product_desc)
+    if delivery_city:
+        _write_cell(service, row=product_row - 1, col=1, value=delivery_city)
 
-    # Write КП date in column D (index 3) — white cell
-    _write_cell(service, row=product_row - 1, col=3, value=today)
-    _paint_cell(service, row=product_row - 1, col=3, color=COLOR_WHITE)
+    # Write КП date in column E (index 4) — white cell
+    _write_cell(service, row=product_row - 1, col=4, value=today)
+    _paint_cell(service, row=product_row - 1, col=4, color=COLOR_WHITE)
 
     return product_row
 
@@ -146,28 +170,55 @@ def _get_digest_rows_sync() -> dict[str, list]:
             spreadsheetId=config.GOOGLE_SHEETS_ID,
             ranges=[SHEET_NAME],
             includeGridData=True,
-            fields="sheets.data.rowData.values.formattedValue,sheets.data.rowData.values.userEnteredFormat.backgroundColor",
+            fields=(
+                "sheets.data.rowData.values.formattedValue,"
+                "sheets.data.rowData.values.userEnteredFormat.backgroundColor,"
+                "sheets.data.rowData.values.userEnteredFormat.textFormat.bold"
+            ),
         )
         .execute()
     )
     rows = response.get("sheets", [{}])[0].get("data", [{}])[0].get("rowData", [])
     result = {"overdue": [], "today": [], "no_plan": []}
     today = date.today()
+    current_object: str | None = None
+    current_contractor: str | None = None
 
     for index, row_data in enumerate(rows, start=1):
         values = row_data.get("values", [])
         if not values:
             continue
 
-        next_step_cells = values[5:8]
-        gray_cells = [cell for cell in next_step_cells if _color_equals(_cell_color(cell), COLOR_GRAY)]
-        green_cells = [cell for cell in next_step_cells if _color_equals(_cell_color(cell), COLOR_GREEN)]
+        cell_a = values[0] if values else {}
+        label = (cell_a.get("formattedValue") or "").strip()
+        bold = bool(cell_a.get("userEnteredFormat", {}).get("textFormat", {}).get("bold", False))
 
-        if not gray_cells and not green_cells:
-            result["no_plan"].append({"row": index, "values": values})
+        if label and bold:
+            current_object = label
+            current_contractor = None
             continue
 
-        for offset, cell in enumerate(next_step_cells, start=5):
+        if not _is_product_row(values):
+            if label:
+                current_contractor = label
+            continue
+
+        next_step_cells = values[6:9]
+        gray_cells = [cell for cell in next_step_cells if _color_equals(_cell_color(cell), COLOR_GRAY)]
+        green_cells = [cell for cell in next_step_cells if _color_equals(_cell_color(cell), COLOR_GREEN)]
+        digest_context = {
+            "row": index,
+            "object_name": current_object,
+            "contractor_name": current_contractor,
+            "product_name": label,
+            "values": values,
+        }
+
+        if not gray_cells and not green_cells:
+            result["no_plan"].append(digest_context)
+            continue
+
+        for offset, cell in enumerate(next_step_cells, start=6):
             formatted_value = cell.get("formattedValue")
             if not formatted_value:
                 continue
@@ -175,10 +226,16 @@ def _get_digest_rows_sync() -> dict[str, list]:
             if parsed_date is None:
                 continue
 
+            item = {
+                **digest_context,
+                "col": offset,
+                "date": formatted_value,
+                "step_type": STEP_LABEL_BY_COLUMN.get(offset),
+            }
             if parsed_date < today and not _color_equals(_cell_color(cell), COLOR_GREEN):
-                result["overdue"].append({"row": index, "col": offset, "date": formatted_value, "values": values})
+                result["overdue"].append(item)
             elif parsed_date == today:
-                result["today"].append({"row": index, "col": offset, "date": formatted_value, "values": values})
+                result["today"].append(item)
 
     return result
 
@@ -340,6 +397,17 @@ def _build_product_desc(product_type: str, params: dict | None) -> str:
         return product_type
     parts = ", ".join(f"{k} {v}" for k, v in key_params.items())
     return f"{product_type} ({parts})"
+
+
+def _is_product_row(values: list[dict[str, Any]]) -> bool:
+    label = (values[0].get("formattedValue") or "").strip() if values else ""
+    if not label:
+        return False
+    if any((cell.get("formattedValue") or "").strip() for cell in values[1:]):
+        return True
+    if any(_cell_color(cell) is not None for cell in values[6:9]):
+        return True
+    return False
 
 
 def _column_letter(number: int) -> str:

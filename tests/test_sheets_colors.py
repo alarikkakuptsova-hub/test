@@ -68,7 +68,7 @@ def test_color_green():
     assert sheets.COLOR_GREEN == {"red": 0.56, "green": 0.93, "blue": 0.56}
 
 
-def test_write_kp_date_creates_hierarchy_and_paints_column_d(monkeypatch):
+def test_write_kp_date_creates_hierarchy_and_paints_column_e(monkeypatch):
     calls = []
     sheet_meta = {"sheets": [{"properties": {"title": sheets.SHEET_NAME, "sheetId": 355444694}}]}
     # Simulate: Row 8 = "ЖК Тест" (bold object), no contractor yet
@@ -85,10 +85,12 @@ def test_write_kp_date_creates_hierarchy_and_paints_column_d(monkeypatch):
     monkeypatch.setattr(sheets, "_sheet_id", None)
     monkeypatch.setattr(sheets, "get_service", lambda: DummyService(calls, sheet_meta, grid_data))
 
-    row = sheets._write_kp_date_sync("ЖК Тест", "ООО Ромашка", "Балконы / ограждения")
+    row = sheets._write_kp_date_sync("ЖК Тест", "ООО Ромашка", "Балконы / ограждения", delivery_city="Хабаровск")
 
     assert row > 0
-    # repeatCell for КП color must use COLOR_WHITE and target column D (startColumnIndex=3)
+    update_calls = [item for item in calls if item[0] == "update"]
+    assert any(call[1]["range"].endswith(f"B{row}") for call in update_calls)
+    # repeatCell for КП color must use COLOR_WHITE and target column E (startColumnIndex=4)
     repeat_cell_requests = [
         req
         for (call_name, kwargs) in calls
@@ -97,10 +99,10 @@ def test_write_kp_date_creates_hierarchy_and_paints_column_d(monkeypatch):
         if "repeatCell" in req
     ]
     kp_color_req = next(
-        (r for r in repeat_cell_requests if r["repeatCell"]["range"].get("startColumnIndex") == 3),
+        (r for r in repeat_cell_requests if r["repeatCell"]["range"].get("startColumnIndex") == 4),
         None,
     )
-    assert kp_color_req is not None, "No repeatCell call targeting column D found"
+    assert kp_color_req is not None, "No repeatCell call targeting column E found"
     color = kp_color_req["repeatCell"]["cell"]["userEnteredFormat"]["backgroundColor"]
     assert color == sheets.COLOR_WHITE
 
@@ -130,13 +132,41 @@ def test_get_digest_rows_groups_rows(monkeypatch):
                         "rowData": [
                             {"values": []},
                             {
-                                "values": [{}, {}, {}, {}, {}, {"formattedValue": overdue, "userEnteredFormat": {"backgroundColor": sheets.COLOR_GRAY}}],
+                                "values": [{"formattedValue": "ЖК Тест", "userEnteredFormat": {"textFormat": {"bold": True}}}],
                             },
                             {
-                                "values": [{}, {}, {}, {}, {}, {"formattedValue": today_str, "userEnteredFormat": {"backgroundColor": sheets.COLOR_GRAY}}],
+                                "values": [{"formattedValue": "ООО Ромашка"}],
                             },
                             {
-                                "values": [{}, {}, {}, {}, {}, {}, {}, {}],
+                                "values": [
+                                    {"formattedValue": "Балконы / ограждения"},
+                                    {},
+                                    {},
+                                    {},
+                                    {},
+                                    {},
+                                    {"formattedValue": overdue, "userEnteredFormat": {"backgroundColor": sheets.COLOR_GRAY}},
+                                ],
+                            },
+                            {
+                                "values": [
+                                    {"formattedValue": "Балконы / ограждения"},
+                                    {},
+                                    {},
+                                    {},
+                                    {},
+                                    {},
+                                    {"formattedValue": today_str, "userEnteredFormat": {"backgroundColor": sheets.COLOR_GRAY}},
+                                ],
+                            },
+                            {
+                                "values": [
+                                    {"formattedValue": "Балконы / ограждения"},
+                                    {},
+                                    {},
+                                    {},
+                                    {"formattedValue": today_str},
+                                ],
                             },
                         ]
                     }
@@ -151,6 +181,9 @@ def test_get_digest_rows_groups_rows(monkeypatch):
     assert len(result["overdue"]) == 1
     assert len(result["today"]) == 1
     assert len(result["no_plan"]) == 1
+    assert result["overdue"][0]["object_name"] == "ЖК Тест"
+    assert result["overdue"][0]["product_name"] == "Балконы / ограждения"
+    assert result["overdue"][0]["step_type"] == "Счет+Договор"
 
 
 def test_get_digest_rows_accepts_google_rounded_gray(monkeypatch):
@@ -163,7 +196,21 @@ def test_get_digest_rows_accepts_google_rounded_gray(monkeypatch):
                     {
                         "rowData": [
                             {
-                                "values": [{}, {}, {}, {}, {}, {"formattedValue": today, "userEnteredFormat": {"backgroundColor": rounded_gray}}],
+                                "values": [{"formattedValue": "ЖК Тест", "userEnteredFormat": {"textFormat": {"bold": True}}}],
+                            },
+                            {
+                                "values": [{"formattedValue": "ООО Ромашка"}],
+                            },
+                            {
+                                "values": [
+                                    {"formattedValue": "Балконы / ограждения"},
+                                    {},
+                                    {},
+                                    {},
+                                    {},
+                                    {},
+                                    {"formattedValue": today, "userEnteredFormat": {"backgroundColor": rounded_gray}},
+                                ],
                             },
                         ]
                     }

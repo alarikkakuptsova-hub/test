@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from aiogram.exceptions import TelegramNetworkError
 
 from bot import db
 from bot import main as main_module
@@ -88,7 +89,10 @@ async def test_start_handler_replies() -> None:
     result = await main_module.handle_start(message)
 
     assert result["status"] == "ok"
-    message.answer.assert_awaited_once_with("Бот запущен. Можно отправлять заявку.")
+    text = message.answer.await_args.args[0]
+    assert "Бот запущен. Можно отправлять заявку." in text
+    assert "Балконы / ограждения" in text
+    assert "Короба кондиционеров" in text
 
 
 @pytest.mark.asyncio
@@ -129,4 +133,99 @@ async def test_run_bot_initializes_db_and_starts_scheduler_before_polling(monkey
     assert call_order[0] == "scheduler.start"
     assert "polling" in call_order
     assert call_order.index("scheduler.start") < call_order.index("polling")
+    fake_bot.session.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_run_bot_continues_to_polling_when_set_commands_hits_network_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_bot = FakeBot()
+    fake_dp = FakeDispatcher()
+    fake_scheduler = FakeScheduler()
+    call_order: list[str] = []
+
+    async def fake_create_runtime():
+        return fake_bot, fake_dp, fake_scheduler
+
+    async def fake_close() -> None:
+        call_order.append("db.close")
+
+    async def fake_polling(bot) -> None:
+        call_order.append("polling")
+        fake_dp.bot = bot
+
+    async def fake_set_commands(bot) -> None:
+        raise TelegramNetworkError(method="setMyCommands", message="network down")
+
+    def fake_start() -> None:
+        call_order.append("scheduler.start")
+        fake_scheduler.started = True
+        fake_scheduler.running = True
+
+    def fake_shutdown(wait: bool = False) -> None:
+        call_order.append("scheduler.shutdown")
+        fake_scheduler.running = False
+
+    monkeypatch.setattr(main_module, "create_runtime", fake_create_runtime)
+    monkeypatch.setattr(fake_dp, "start_polling", fake_polling)
+    monkeypatch.setattr(fake_scheduler, "start", fake_start)
+    monkeypatch.setattr(fake_scheduler, "shutdown", fake_shutdown)
+    monkeypatch.setattr(main_module, "_set_commands", fake_set_commands)
+    monkeypatch.setattr(main_module.db, "close", fake_close)
+    monkeypatch.setattr(main_module.yougile, "close_session", AsyncMock())
+
+    await main_module.run_bot()
+
+    assert "polling" in call_order
+    assert call_order.index("scheduler.start") < call_order.index("polling")
+    fake_bot.session.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_run_bot_retries_polling_after_telegram_network_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_bot = FakeBot()
+    fake_dp = FakeDispatcher()
+    fake_scheduler = FakeScheduler()
+    attempts = {"count": 0}
+    call_order: list[str] = []
+
+    async def fake_create_runtime():
+        return fake_bot, fake_dp, fake_scheduler
+
+    async def fake_close() -> None:
+        call_order.append("db.close")
+
+    async def fake_polling(bot) -> None:
+        attempts["count"] += 1
+        call_order.append(f"polling-{attempts['count']}")
+        if attempts["count"] == 1:
+            raise TelegramNetworkError(method="getMe", message="network down")
+
+    async def fake_sleep(seconds: int) -> None:
+        call_order.append(f"sleep-{seconds}")
+
+    def fake_start() -> None:
+        call_order.append("scheduler.start")
+        fake_scheduler.started = True
+        fake_scheduler.running = True
+
+    def fake_shutdown(wait: bool = False) -> None:
+        call_order.append("scheduler.shutdown")
+        fake_scheduler.running = False
+
+    monkeypatch.setattr(main_module, "create_runtime", fake_create_runtime)
+    monkeypatch.setattr(fake_dp, "start_polling", fake_polling)
+    monkeypatch.setattr(fake_scheduler, "start", fake_start)
+    monkeypatch.setattr(fake_scheduler, "shutdown", fake_shutdown)
+    monkeypatch.setattr(main_module.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(main_module.db, "close", fake_close)
+    monkeypatch.setattr(main_module.yougile, "close_session", AsyncMock())
+
+    await main_module.run_bot()
+
+    assert attempts["count"] == 2
+    assert "sleep-3" in call_order
     fake_bot.session.close.assert_awaited_once()

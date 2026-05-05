@@ -20,6 +20,7 @@ FALLBACK_RESULT = {
     "object_name": None,
     "quantity": None,
     "delivery_date": None,
+    "delivery_city": None,
 }
 
 PRODUCT_REECHED_FACADES = "Реечные фасады"
@@ -142,7 +143,7 @@ def _build_prompt(text: str, product_type: str | None) -> str:
     return (
         "Ты извлекаешь структурированные параметры заказа из русскоязычных строительных заявок. "
         "Верни только JSON без пояснений и без markdown. "
-        "JSON должен содержать ровно ключи: product_type, params, missing, client_name, client_phone, object_name, quantity, delivery_date. "
+        "JSON должен содержать ровно ключи: product_type, params, missing, client_name, client_phone, object_name, quantity, delivery_date, delivery_city. "
         f"Предпочтительный тип продукта: {product_hint}. "
         "Если продукт не распознан, верни product_type = null. "
         "Каталог продуктов и допустимые русские ключи params:\n"
@@ -159,6 +160,7 @@ def _build_prompt(text: str, product_type: str | None) -> str:
         "Если есть слова 'количество', 'штук', 'шт', 'секций', число рядом с ними обычно и есть quantity.\n"
         "delivery_date = желаемая дата поставки на объект в формате ДД.ММ.ГГГГ.\n"
         "Если есть шаблон 'Дата поставки: ...', 'Желаемая дата поставки: ...' или 'Срок поставки: ...', возьми дату как delivery_date.\n"
+        "delivery_city = город поставки. Если есть шаблон 'Город: ...', 'Город поставки: ...' или 'г. ...', возьми город как delivery_city.\n"
         "client_name = имя клиента, компании или заказчика. Если есть слова 'клиент', 'заказчик', 'контрагент', "
         "название рядом с ними обычно и есть client_name.\n"
         "Если есть шаблон 'Клиент: ...' или 'Заказчик: ...', возьми значение после двоеточия как client_name.\n"
@@ -171,7 +173,7 @@ def _build_prompt(text: str, product_type: str | None) -> str:
         "Если материал назван клиентом иначе, всё равно извлеки его как сказал клиент.\n"
         f"Для продукта '{PRODUCT_BALCONIES}' используй как обязательный параметр только 'длина'. "
         "Высота общая и цвет по умолчанию задаются менеджером позже и не должны попадать в missing, если они не указаны.\n"
-        "Если client_name, object_name, quantity, delivery_date или обязательные product params отсутствуют, "
+        "Если client_name, object_name, quantity, delivery_date, delivery_city или обязательные product params отсутствуют, "
         "добавь имена недостающих полей в missing.\n"
         "Пример:\n"
         "Запрос: 'Нужны балконные ограждения для ЖК Семейный, длина 2000, "
@@ -185,11 +187,12 @@ def _build_prompt(text: str, product_type: str | None) -> str:
         "\"client_phone\":\"+79991234567\","
         "\"object_name\":\"ЖК Семейный\","
         "\"quantity\":5,"
-        "\"delivery_date\":\"20.05.2026\""
+        "\"delivery_date\":\"20.05.2026\","
+        "\"delivery_city\":\"Хабаровск\""
         "}\n"
         "Пример 2:\n"
         "Запрос: 'Тип продукта: Балконы / ограждения. Объект: ЖК Тест. Клиент: ООО Тест. "
-        "Телефон: 79991234567. Количество: 5. Длина: 2000. Желаемая дата поставки: 25.05.2026.'\n"
+        "Телефон: 79991234567. Количество: 5. Длина: 2000. Желаемая дата поставки: 25.05.2026. Город поставки: Владивосток.'\n"
         "Ответ:\n"
         "{"
         "\"product_type\":\"Балконы / ограждения\","
@@ -199,7 +202,8 @@ def _build_prompt(text: str, product_type: str | None) -> str:
         "\"client_phone\":\"79991234567\","
         "\"object_name\":\"ЖК Тест\","
         "\"quantity\":5,"
-        "\"delivery_date\":\"25.05.2026\""
+        "\"delivery_date\":\"25.05.2026\","
+        "\"delivery_city\":\"Владивосток\""
         "}\n"
         f"Запрос: {text}"
     )
@@ -220,6 +224,7 @@ def _pre_extract_from_text(text: str, product_type: str | None = None) -> dict[s
     result["object_name"] = _extract_object_name(text)
     result["quantity"] = _extract_quantity(text)
     result["delivery_date"] = _extract_delivery_date(text)
+    result["delivery_city"] = _extract_delivery_city(text)
     result["params"] = _extract_params_from_text(text, result["product_type"])
     result["missing"] = _merge_missing_fields(result)
     return result
@@ -254,6 +259,7 @@ def _is_pre_result_complete(result: dict[str, Any]) -> bool:
         and bool(result.get("object_name"))
         and bool(result.get("quantity"))
         and bool(result.get("delivery_date"))
+        and bool(result.get("delivery_city"))
     )
 
 
@@ -276,6 +282,8 @@ def _should_skip_ollama(source_text: str, pre_result: dict[str, Any]) -> bool:
         "цвет:",
         "дата поставки:",
         "желаемая дата поставки:",
+        "город:",
+        "город поставки:",
     )
     normalized = source_text.casefold()
     return any(marker in normalized for marker in labeled_markers)
@@ -297,6 +305,8 @@ def _merge_results(pre_result: dict[str, Any], llm_result: dict[str, Any]) -> di
         merged["quantity"] = pre_result["quantity"]
     if pre_result.get("delivery_date"):
         merged["delivery_date"] = pre_result["delivery_date"]
+    if pre_result.get("delivery_city"):
+        merged["delivery_city"] = pre_result["delivery_city"]
 
     params = dict(merged.get("params") or {})
     params.update(pre_result.get("params") or {})
@@ -329,6 +339,7 @@ def _parse_response(raw_text: str, source_text: str = "") -> dict[str, Any]:
     result["object_name"] = payload.get("object_name") or None
     result["quantity"] = payload.get("quantity") or None
     result["delivery_date"] = payload.get("delivery_date") or None
+    result["delivery_city"] = payload.get("delivery_city") or None
 
     missing = payload.get("missing")
     if isinstance(missing, list):
@@ -356,6 +367,8 @@ def _post_process_result(result: dict[str, Any], source_text: str) -> dict[str, 
         normalized["quantity"] = _extract_quantity(source_text)
     if not normalized.get("delivery_date"):
         normalized["delivery_date"] = _extract_delivery_date(source_text)
+    if not normalized.get("delivery_city"):
+        normalized["delivery_city"] = _extract_delivery_city(source_text)
 
     normalized["missing"] = _merge_missing_fields(normalized)
     return normalized
@@ -456,6 +469,17 @@ def _extract_delivery_date(source_text: str) -> str | None:
     return None
 
 
+def _extract_delivery_city(source_text: str) -> str | None:
+    labeled = _extract_labeled_value(source_text, ("город поставки", "город"))
+    if labeled:
+        return labeled.removeprefix("г.").strip()
+
+    inline = re.search(r"\bг\.\s*([A-Za-zА-Яа-яЁё\- ]+)", source_text)
+    if inline:
+        return inline.group(1).strip(" .,;")
+    return None
+
+
 def _merge_missing_fields(result: dict[str, Any]) -> list[str]:
     missing: list[str] = []
     for item in result.get("missing", []):
@@ -470,6 +494,8 @@ def _merge_missing_fields(result: dict[str, Any]) -> list[str]:
         missing.append("quantity")
     if not result.get("delivery_date") and "delivery_date" not in missing:
         missing.append("delivery_date")
+    if not result.get("delivery_city") and "delivery_city" not in missing:
+        missing.append("delivery_city")
 
     product_type = result.get("product_type")
     params = result.get("params") or {}

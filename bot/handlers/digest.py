@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from aiogram import F, Router
+from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
@@ -22,6 +25,16 @@ async def send_morning_digest(bot) -> None:
     text = _render_digest_text(rows)
     keyboard = _build_digest_keyboard(rows)
     await bot.send_message(config.DIGEST_CHAT_ID, text, reply_markup=keyboard)
+
+
+@router.message(Command("digest"))
+async def on_digest_command(message: Message) -> dict[str, str]:
+    if not _is_admin(message):
+        await message.answer("Нет доступа.")
+        return {"status": "denied"}
+    await send_morning_digest(message.bot)
+    await message.answer("✅ Дайджест отправлен в рабочую группу.")
+    return {"status": "sent"}
 
 
 async def handle_done_callback(row: int, col: int) -> dict[str, int]:
@@ -76,7 +89,7 @@ def _render_digest_text(rows: dict[str, list]) -> str:
             lines.append("")
             continue
         for item in items:
-            lines.append(f"  • строка {item['row']}")
+            lines.append(f"  • {_digest_item_text(item)}")
         lines.append("")
     return "\n".join(lines).strip()
 
@@ -98,21 +111,42 @@ def _build_digest_keyboard(rows: dict[str, list]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
+def _digest_item_text(item: dict) -> str:
+    object_name = item.get("object_name") or "Без объекта"
+    product_name = item.get("product_name") or f"строка {item['row']}"
+    step_type = item.get("step_type")
+    date_value = item.get("date")
+
+    parts = [object_name, product_name]
+    if step_type:
+        parts.append(step_type)
+    text = " — ".join(parts)
+    if date_value:
+        text = f"{text} ({date_value})"
+    return text
+
+
 def _step_type_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Счет+Договор", callback_data="step_Счет+Договор")],
-        [InlineKeyboardButton(text="Монтаж", callback_data="step_Монтаж")],
-        [InlineKeyboardButton(text="Другое", callback_data="step_Другое")],
-    ])
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="Счет+Договор", callback_data="step_Счет+Договор")],
+            [InlineKeyboardButton(text="Монтаж", callback_data="step_Монтаж")],
+            [InlineKeyboardButton(text="Другое", callback_data="step_Другое")],
+        ]
+    )
 
 
 def _date_options_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="+3 дня", callback_data="date_+3"),
-        InlineKeyboardButton(text="+7 дней", callback_data="date_+7"),
-        InlineKeyboardButton(text="+14 дней", callback_data="date_+14"),
-        InlineKeyboardButton(text="Своя дата", callback_data="date_custom"),
-    ]])
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="+3 дня", callback_data="date_+3"),
+                InlineKeyboardButton(text="+7 дней", callback_data="date_+7"),
+                InlineKeyboardButton(text="+14 дней", callback_data="date_+14"),
+                InlineKeyboardButton(text="Своя дата", callback_data="date_custom"),
+            ]
+        ]
+    )
 
 
 @router.callback_query(F.data.startswith("done_"))
@@ -132,7 +166,6 @@ async def on_reschedule_callback(callback: CallbackQuery, state: FSMContext) -> 
 
 @router.callback_query(F.data.startswith("date_"), DigestCallback.waiting_reschedule_date)
 async def on_reschedule_date_button(callback: CallbackQuery, state: FSMContext) -> None:
-    from datetime import date, timedelta
     suffix = callback.data[5:]
     if suffix == "custom":
         await callback.answer()
@@ -184,3 +217,8 @@ async def on_assign_date(message: Message, state: FSMContext) -> None:
         return
     await apply_assign_date(state, date_str)
     await message.answer(f"✅ Назначено на {date_str}")
+
+
+def _is_admin(message: Message) -> bool:
+    user = getattr(message, "from_user", None)
+    return user is not None and int(user.id) == config.ADMIN_TELEGRAM_ID

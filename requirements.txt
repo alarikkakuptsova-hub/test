@@ -9,5 +9,6 @@ aiohttp
 aiosqlite
 apscheduler==3.*
 pydantic-settings
+PyMuPDF
 pytest
 pytest-asyncio

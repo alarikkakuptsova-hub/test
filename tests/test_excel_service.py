@@ -25,7 +25,37 @@ class DummyWorkbook:
         self.sheets = {
             'Балконы': DummySheet(),
             'КП': DummySheet(),
+            'Потолки': DummySheet(),
+            'Фасады': DummySheet(),
+            'Короба': DummySheet(),
         }
+
+
+class DummyPixmap:
+    def __init__(self):
+        self.saved_to = None
+
+    def save(self, target):
+        Path(target).write_bytes(b"png")
+        self.saved_to = target
+
+
+class DummyPage:
+    def get_pixmap(self, matrix=None, alpha=False):
+        return DummyPixmap()
+
+
+class DummyDoc:
+    page_count = 1
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def load_page(self, index):
+        return DummyPage()
 
 
 def test_fill_and_export_uses_known_calculator_file(monkeypatch):
@@ -39,6 +69,15 @@ def test_fill_and_export_uses_known_calculator_file(monkeypatch):
     resolved = excel._resolve_calculator_path(excel.PRODUCT_BALCONIES)
 
     assert resolved == calculator.resolve()
+
+
+def test_resolve_calculator_sync_product_routes_long_balcony_to_smoke_passages():
+    resolved = excel._resolve_calculator_sync_product(
+        excel.PRODUCT_BALCONIES,
+        {"длина": "4500"},
+    )
+
+    assert resolved == excel.PRODUCT_SMOKE_PASSAGES
 
 
 def test_fill_and_export_raises_for_unknown_product(monkeypatch):
@@ -76,15 +115,19 @@ def test_write_order_meta_populates_kp_sheet():
 
     excel._write_order_meta(
         workbook,
+        excel.PRODUCT_BALCONIES,
         {
             'object_name': 'ЖК Тест',
             'client_name': 'ООО Ромашка',
             'client_phone': '+79990000000',
             'delivery_date': '20.05.2026',
+            'delivery_city': 'Хабаровск',
         },
     )
 
     kp = workbook.sheets['КП'].cells
+    balcony = workbook.sheets['Балконы'].cells
+    assert balcony['B1'].value == 'Хабаровск'
     assert kp['A6'].value == 'Коммерческое предложение. Объект "ЖК Тест"'
     assert kp['B9'].value == 'Клиент:'
     assert kp['C9'].value == 'ООО Ромашка'
@@ -116,6 +159,9 @@ async def test_fill_and_export_kills_excel_on_timeout(monkeypatch):
     monkeypatch.setattr(excel.asyncio, 'get_running_loop', lambda: DummyLoop())
     monkeypatch.setattr(excel.asyncio, 'wait_for', fake_wait_for)
     monkeypatch.setattr(excel, '_kill_excel', lambda: killed.append(True))
+    async def fake_sync(product_type, params):
+        return {"updated": False}
+    monkeypatch.setattr(excel, '_sync_calculator', fake_sync)
 
     with pytest.raises(asyncio.TimeoutError):
         await excel.fill_and_export(
@@ -126,3 +172,51 @@ async def test_fill_and_export_kills_excel_on_timeout(monkeypatch):
         )
 
     assert killed == [True]
+
+
+def test_prepare_drawing_asset_returns_original_for_image():
+    prepared, temp_asset = excel._prepare_drawing_asset("data/temp/drawing.jpg")
+
+    assert Path(prepared) == Path("data/temp/drawing.jpg")
+    assert temp_asset is None
+
+
+def test_prepare_drawing_asset_renders_pdf(monkeypatch):
+    monkeypatch.setattr(excel, "fitz", type("FakeFitz", (), {"open": lambda path: DummyDoc(), "Matrix": lambda x, y: (x, y)}))
+    pdf_path = Path("tests_artifacts") / "drawing.pdf"
+    pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    pdf_path.write_bytes(b"%PDF-1.4 test")
+
+    prepared, temp_asset = excel._prepare_drawing_asset(str(pdf_path))
+
+    assert prepared.endswith(".png")
+    assert temp_asset is not None and temp_asset.exists()
+    temp_asset.unlink()
+    pdf_path.unlink()
+
+
+@pytest.mark.asyncio
+async def test_sync_calculator_uses_effective_product(monkeypatch):
+    calculators_dir = Path("tests_artifacts/calculators-sync")
+    calculators_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(excel.config, "CALCULATORS_DIR", str(calculators_dir))
+
+    calls = []
+
+    class FakeYougile:
+        @staticmethod
+        async def sync_calculator_file(local_path, product_type):
+            calls.append((Path(local_path).name, product_type))
+            return {"updated": False}
+
+    monkeypatch.setitem(__import__("sys").modules, "bot.services.yougile", FakeYougile)
+    monkeypatch.delitem(__import__("sys").modules, "bot.services", raising=False)
+
+    await excel._sync_calculator(excel.PRODUCT_BALCONIES, {"длина": "4500"})
+
+    assert calls == [
+        (
+            excel.CALCULATOR_FILES[excel.PRODUCT_SMOKE_PASSAGES],
+            excel.PRODUCT_SMOKE_PASSAGES,
+        )
+    ]

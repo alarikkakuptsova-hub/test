@@ -29,6 +29,7 @@ def test_build_prompt_enforces_russian_param_keys_and_quantity_rule():
     assert "Если в тексте заявки встречается точное название продукта из каталога" in prompt
     assert "quantity не является размером в мм, см или м" in prompt
     assert "client_phone = телефон клиента как строка" in prompt
+    assert "delivery_city = город поставки" in prompt
     assert '"product_type":"Балконы / ограждения"' in prompt
 
 
@@ -47,7 +48,8 @@ def test_parse_response_normalizes_alias_keys_and_fills_fields_from_text():
         "Клиент: ООО Тест. "
         "Телефон: 79991234567. "
         "Количество: 5. "
-        "Дата поставки: 20.05.2026."
+        "Дата поставки: 20.05.2026. "
+        "Город поставки: Хабаровск."
     )
 
     result = llm._parse_response(raw, text)
@@ -61,6 +63,7 @@ def test_parse_response_normalizes_alias_keys_and_fills_fields_from_text():
     assert result["object_name"] == "ЖК Тест"
     assert result["quantity"] == 5
     assert result["delivery_date"] == "20.05.2026"
+    assert result["delivery_city"] == "Хабаровск"
     assert result["missing"] == []
 
 
@@ -76,6 +79,12 @@ def test_extract_delivery_date_from_labeled_text():
     assert llm._extract_delivery_date(text) == "20.05.2026"
 
 
+def test_extract_delivery_city_from_labeled_text():
+    text = "Город поставки: Хабаровск"
+
+    assert llm._extract_delivery_city(text) == "Хабаровск"
+
+
 def test_pre_extract_from_text_returns_complete_structured_request():
     text = (
         "Тип продукта: Балконы / ограждения. "
@@ -84,6 +93,7 @@ def test_pre_extract_from_text_returns_complete_structured_request():
         "Телефон: 79991234567. "
         "Количество: 5. "
         "Дата поставки: 20.05.2026. "
+        "Город поставки: Хабаровск. "
         "Длина: 2000. "
         "Высота: 1200. "
         "Материал: черный металл."
@@ -102,6 +112,7 @@ def test_pre_extract_from_text_returns_complete_structured_request():
         "object_name": "ЖК Тест Task18",
         "quantity": 5,
         "delivery_date": "20.05.2026",
+        "delivery_city": "Хабаровск",
     }
 
 
@@ -114,6 +125,7 @@ async def test_extract_params_skips_ollama_for_complete_structured_request(monke
         "Телефон: 79991234567. "
         "Количество: 5. "
         "Дата поставки: 20.05.2026. "
+        "Город поставки: Хабаровск. "
         "Длина: 2000. "
         "Высота: 1200. "
         "Материал: черный металл."
@@ -128,6 +140,7 @@ async def test_extract_params_skips_ollama_for_complete_structured_request(monke
     assert result["object_name"] == "ЖК Тест Task18"
     assert result["quantity"] == 5
     assert result["delivery_date"] == "20.05.2026"
+    assert result["delivery_city"] == "Хабаровск"
     assert result["missing"] == []
 
 
@@ -150,7 +163,7 @@ async def test_extract_params_skips_ollama_for_incomplete_structured_request(mon
     assert result["product_type"] == llm.PRODUCT_BALCONIES
     assert result["params"] == {"длина": "2000"}
     assert result["quantity"] == 5
-    assert result["missing"] == ["client_name", "object_name", "delivery_date"]
+    assert result["missing"] == ["client_name", "object_name", "delivery_date", "delivery_city"]
 
 
 @pytest.mark.asyncio
@@ -166,12 +179,13 @@ async def test_extract_params_mock(monkeypatch):
     assert result == {
         "product_type": "Балконы / ограждения",
         "params": {"длина": "2000"},
-        "missing": ["object_name", "quantity", "delivery_date"],
+        "missing": ["object_name", "quantity", "delivery_date", "delivery_city"],
         "client_name": "Иван",
         "client_phone": "+79990000000",
         "object_name": None,
         "quantity": None,
         "delivery_date": None,
+        "delivery_city": None,
     }
 
 
@@ -184,10 +198,11 @@ async def test_extract_params_invalid_json(monkeypatch):
     assert result == {
         "product_type": None,
         "params": {},
-        "missing": ["client_name", "object_name", "quantity", "delivery_date"],
+        "missing": ["client_name", "object_name", "quantity", "delivery_date", "delivery_city"],
         "client_name": None,
         "client_phone": None,
         "object_name": None,
         "quantity": None,
         "delivery_date": None,
+        "delivery_city": None,
     }

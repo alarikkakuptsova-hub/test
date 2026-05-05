@@ -608,3 +608,17 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 
 ### Closure note
 - Task 18 is now considered fully verified and can be moved from `in_progress` to `done`.
+
+## Post-phase improvements batch (2026-05-06)
+
+**Status:** Done locally
+**Commit:** uncommitted
+**Agent:** main agent
+**Summary:** Implemented the agreed post-phase improvement package across intake, Excel, Sheets, YouGile, digest, and runtime resilience. The bot now asks missing required fields in one grouped follow-up, supports `delivery_city` end-to-end, converts PDF drawings to images before KPI insertion, syncs local calculators from the YouGile `КАЛЬКУЛЯТОРЫ` column when a newer file is available, and renders digest items as `Объект — Продукт — Шаг (дата)` with a manual `/digest` command for the administrator. Startup behavior was also hardened so temporary Telegram API failures no longer kill the process before retry.
+**Deviations:** Live Telegram verification of `/digest` and the new drawing flow is currently blocked by unstable network access to `api.telegram.org` on the machine, not by an application crash. The code path is covered by local tests, and the bot now stays alive in retry mode instead of terminating on transient Telegram network errors.
+
+**Verification:**
+- `C:\Users\user\AppData\Local\Python\pythoncore-3.14-64\python.exe -m pytest tests/test_yougile.py tests/test_excel_service.py -q` → 19 passed
+- `C:\Users\user\AppData\Local\Python\pythoncore-3.14-64\python.exe -m pytest tests/test_sheets_colors.py tests/test_digest_handler.py -q` → 13 passed
+- `C:\Users\user\AppData\Local\Python\pythoncore-3.14-64\python.exe -m pytest tests/test_bootstrap.py -q` → 7 passed
+- `C:\Users\user\AppData\Local\Python\pythoncore-3.14-64\python.exe -m pytest tests/test_llm_mapping.py tests/test_intake_logic.py tests/test_sheets_colors.py tests/test_excel_service.py tests/test_yougile.py tests/test_digest_handler.py -q` → 63 passed

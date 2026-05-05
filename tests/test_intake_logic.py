@@ -27,11 +27,20 @@ class DummyState:
         self.state = None
 
 
+class DummyBot:
+    def __init__(self):
+        self.sent_messages = []
+
+    async def send_message(self, chat_id, text, **kwargs):
+        self.sent_messages.append((chat_id, text, kwargs))
+
+
 class DummyMessage:
     def __init__(self):
         self.answers = []
         self.documents = []
         self.from_user = type('User', (), {'id': 1})()
+        self.bot = DummyBot()
 
     async def answer(self, text, **kwargs):
         self.answers.append((text, kwargs))
@@ -63,6 +72,7 @@ async def test_missing_params_flow_sets_waiting_state(monkeypatch):
                 'object_name': 'ЖК Тест',
                 'quantity': 5,
                 'delivery_date': None,
+                'delivery_city': 'Хабаровск',
             }
         ),
     )
@@ -114,6 +124,15 @@ async def test_cancel_updates_request_status():
 
 
 @pytest.mark.asyncio
+async def test_cancel_without_active_request_returns_no_active():
+    state = DummyState()
+
+    result = await intake.cancel_flow(state)
+
+    assert result['status'] == 'no_active_request'
+
+
+@pytest.mark.asyncio
 async def test_drawing_without_text_enters_pending_state():
     state = DummyState()
 
@@ -134,6 +153,7 @@ async def test_continue_after_collection_requests_defaults_confirmation():
         object_name='ЖК Тест',
         quantity=5,
         delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
         defaults_confirmed=False,
     )
 
@@ -142,6 +162,28 @@ async def test_continue_after_collection_requests_defaults_confirmation():
     assert result['status'] == 'confirm_defaults'
     assert 'Высота общая' in result['summary']
     assert state.state == IntakeForm.waiting_defaults_confirm
+
+
+@pytest.mark.asyncio
+async def test_request_order_confirmation_sets_waiting_confirm():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={'длина': '2000', 'ширина': '800', 'глубина': '600'},
+        client_name='ООО Ромашка',
+        client_phone=None,
+        object_name='ЖК Тест',
+        quantity=2,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+    )
+
+    result = await intake._request_order_confirmation(state)
+
+    assert result['status'] == 'confirm_order'
+    assert 'Продукт: Короба кондиционеров' in result['summary']
+    assert 'Объект: ЖК Тест' in result['summary']
+    assert state.state == IntakeForm.waiting_confirm
 
 
 @pytest.mark.asyncio
@@ -166,14 +208,14 @@ async def test_answer_missing_param_accepts_grouped_reply():
     state = DummyState()
     await state.update_data(
         product_type=intake.llm.PRODUCT_BALCONIES,
-        missing=['client_name', 'object_name', 'delivery_date'],
+        missing=['client_name', 'object_name', 'delivery_date', 'delivery_city'],
         params={'длина': '2000'},
         retry_counts={},
     )
 
     result = await intake.answer_missing_param(
         state,
-        'Объект: ЖК Тест. Клиент: ООО Ромашка. Желаемая дата поставки: 20.05.2026.'
+        'Объект: ЖК Тест. Клиент: ООО Ромашка. Желаемая дата поставки: 20.05.2026. Город поставки: Хабаровск.'
     )
 
     assert result['status'] == 'ready'
@@ -181,6 +223,27 @@ async def test_answer_missing_param_accepts_grouped_reply():
     assert data['object_name'] == 'ЖК Тест'
     assert data['client_name'] == 'ООО Ромашка'
     assert data['delivery_date'] == '20.05.2026'
+    assert data['delivery_city'] == 'Хабаровск'
+
+
+def test_render_order_summary_includes_common_fields_and_params():
+    summary = intake._render_order_summary(
+        {
+            'product_type': intake.llm.PRODUCT_BALCONIES,
+            'object_name': 'ЖК Тест',
+            'client_name': 'ООО Ромашка',
+            'client_phone': None,
+            'quantity': 5,
+            'delivery_date': '20.05.2026',
+            'delivery_city': 'Хабаровск',
+            'params': {'длина': '2000'},
+        }
+    )
+
+    assert 'Продукт: Балконы / ограждения' in summary
+    assert 'Телефон: не указан' in summary
+    assert 'Город поставки: Хабаровск' in summary
+    assert '- Длина: 2000' in summary
 
 
 @pytest.mark.asyncio
@@ -194,13 +257,15 @@ async def test_answer_missing_param_rejects_invalid_delivery_date():
 
 
 def test_render_missing_prompt_groups_multiple_questions():
-    prompt = intake._render_missing_prompt(['client_name', 'object_name', 'delivery_date'])
+    prompt = intake._render_missing_prompt(['client_name', 'object_name', 'delivery_date', 'delivery_city'])
 
     assert 'Нужно уточнить несколько данных' in prompt
     assert '- Клиент' in prompt
     assert '- Объект' in prompt
     assert '- Желаемая дата поставки' in prompt
+    assert '- Город поставки' in prompt
     assert 'Клиент: ООО Пример' in prompt
+    assert '\nОбъект: ЖК Пример\n' in prompt
 
 
 @pytest.mark.asyncio
@@ -215,6 +280,7 @@ async def test_partial_failure_offers_retry(monkeypatch):
         object_name='ЖК Тест',
         quantity=1,
         delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
         defaults_confirmed=True,
         drawing_path=None,
     )
@@ -250,6 +316,20 @@ def test_build_excel_params_for_balconies_applies_defaults_and_quantity():
     }
 
 
+def test_build_offer_pdf_path_uses_object_name_and_today(monkeypatch):
+    class FakeDate:
+        @classmethod
+        def today(cls):
+            from datetime import datetime
+            return datetime.strptime('06.05.2026', '%d.%m.%Y').date()
+
+    monkeypatch.setattr(intake, 'date', FakeDate)
+
+    path = intake._build_offer_pdf_path({'object_name': 'ЖК Тест/1'}, 15)
+
+    assert 'Коммерческое предложение ЖК Тест_1 06.05.2026.pdf' in path
+
+
 @pytest.mark.asyncio
 async def test_completed_response_sends_pdf_when_file_exists():
     message = DummyMessage()
@@ -259,11 +339,19 @@ async def test_completed_response_sends_pdf_when_file_exists():
     try:
         await intake._send_intake_response(
             message,
-            {'status': 'completed', 'pdf_path': str(pdf_path)},
+            {
+                'status': 'completed',
+                'pdf_path': str(pdf_path),
+                'row': 112,
+                'yougile_task_id': 'task-123',
+                'yougile_offer_url': 'https://example.test/kp.pdf',
+            },
         )
 
         assert len(message.documents) == 1
         assert 'КП' in message.documents[0][1]
+        assert 'Google Sheets: строка 112' in message.documents[0][1]
+        assert 'YouGile: карточка task-123' in message.documents[0][1]
         assert message.answers == []
     finally:
         if pdf_path.exists():
@@ -282,6 +370,24 @@ async def test_completed_response_falls_back_to_text_when_pdf_missing():
 
     assert len(message.documents) == 0
     assert len(message.answers) == 1
+
+
+@pytest.mark.asyncio
+async def test_nonstandard_response_notifies_admin():
+    message = DummyMessage()
+
+    await intake._send_intake_response(
+        message,
+        {
+            'status': 'nonstandard',
+            'request_id': 55,
+            'source_text': 'Нужно что-то нестандартное',
+        },
+    )
+
+    assert len(message.answers) == 1
+    assert len(message.bot.sent_messages) == 1
+    assert 'Нестандартная заявка требует внимания' in message.bot.sent_messages[0][1]
 
 
 async def _async_value(value):
