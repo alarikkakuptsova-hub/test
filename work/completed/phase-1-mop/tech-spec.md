@@ -50,9 +50,9 @@ Telegram-бот на aiogram 3.x + APScheduler. Принимает голосо�
                 │    ├─ llm.py (stt_llm_lock) → {product_type, params, missing, client}
                 │    ├─ FSM: уточняющие вопросы по missing (max 3 попытки)
                 │    ├─ contacts.py → найти/создать клиента (inline Да/Нет)
-                │    ├─ excel.py (excel_lock, 90s timeout) → PDF
+                │    ├─ excel.py (excel_lock, 90s timeout) → PDF с объектом в заголовке и датой поставки в п.11
                 │    ├─ sheets.py → белая ячейка КП + серая ячейка следующего шага
-                │    └─ yougile.py → карточка + задача менеджера
+                │    └─ yougile.py → карточка продукта
                 │
                 ├─ digest.py — callbacks от inline-кнопок дайджеста → sheets.py
                 ├─ admin.py — /adduser /removeuser /listusers /recover
@@ -216,6 +216,8 @@ None
 - [ ] Бот отвечает на `/start` авторизованным пользователям, отклоняет неавторизованных
 - [ ] Голосовое сообщение транскрибируется, параметры извлекаются, недостающие уточняются
 - [ ] Excel заполняется, PDF генерируется и отправляется сотруднику
+- [ ] В строке «Коммерческое предложение» в PDF указан объект
+- [ ] После блока хранения в PDF присутствует пункт `11` с желаемой датой поставки на объект
 - [ ] Строка в Google Sheets получает белую ячейку (КП) и серую (следующий шаг)
 - [ ] Карточка появляется в YouGile в правильной колонке
 - [ ] При сбое любой внешней системы сотрудник и admin получают уведомление
@@ -253,7 +255,7 @@ None
 - **Files to read:** `bot/locks.py`
 
 #### Task 4: LLM-сервис
-- **Description:** Создать `bot/services/llm.py`. Функция `extract_params(text, product_type) -> dict` отправляет запрос в Ollama, парсит JSON с полями `{product_type, params, missing, client_name, client_phone}`. PARAM_MAP — статический словарь всех 5 продуктов и их ячеек. Запускается под `stt_llm_lock`.
+- **Description:** Создать `bot/services/llm.py`. Функция `extract_params(text, product_type) -> dict` отправляет запрос в Ollama, парсит JSON с полями `{product_type, params, missing, client_name, client_phone, object_name, quantity, delivery_date}`. Для перехода к расчёту обязательны `client_name`, `object_name`, `quantity`, `delivery_date` и продуктовые параметры; `client_phone` остаётся опциональным. PARAM_MAP — статический словарь всех 5 продуктов и их ячеек. Запускается под `stt_llm_lock`.
 - **Skill:** code-writing
 - **Reviewers:** code-reviewer, test-reviewer
 - **Verify-smoke:** запустить `pytest tests/test_llm_mapping.py`
@@ -261,7 +263,7 @@ None
 - **Files to read:** `bot/locks.py`, `.claude/skills/project-knowledge/references/patterns.md`
 
 #### Task 5: Excel COM-сервис
-- **Description:** Создать `bot/services/excel.py`. Функция `fill_and_export(product_type, params, drawing_path, output_pdf) -> None` под `excel_lock`. Открывает нужный xlsx, заполняет ячейки по PARAM_MAP, вставляет чертёж в МЕСТО_ЧЕРТЕЖА (если есть), экспортирует PDF. Таймаут 90 с через `asyncio.wait_for`, при TimeoutError — `taskkill /f /im excel.exe`. Файл не сохраняется (только PDF).
+- **Description:** Создать `bot/services/excel.py`. Функция `fill_and_export(product_type, params, drawing_path, output_pdf, order_meta=None) -> None` под `excel_lock`. Открывает нужный xlsx, заполняет ячейки по PARAM_MAP, вставляет чертёж в МЕСТО_ЧЕРТЕЖА (если есть), дописывает в КП строку `Коммерческое предложение. Объект "<OBJECT_NAME>"` и после блока хранения добавляет пункт `11` с желаемой датой поставки, затем экспортирует PDF. Таймаут 90 с через `asyncio.wait_for`, при TimeoutError — `taskkill /f /im excel.exe`. Файл не сохраняется (только PDF).
 - **Skill:** code-writing
 - **Reviewers:** code-reviewer, security-auditor
 - **Verify-smoke:** Ручная проверка — запустить тест с реальным xlsx, убедиться что PDF создан в `data/temp/`
@@ -301,7 +303,7 @@ None
 - **Files to read:** `bot/db.py`, `bot/states.py`, `bot/config.py`
 
 #### Task 10: Handler приёма заявки
-- **Description:** Создать `bot/handlers/intake.py`. Полный поток: голос/текст → STT → LLM → уточнения (FSM) → поиск клиента (inline Да/Нет) → Excel → PDF → Sheets (белая ячейка) → YouGile → выбор даты (inline +3/+7/+14/своя) → Sheets (серая ячейка). Ошибки каждого шага: notify employee + admin + log failure + кнопка "🔄 Повторить". /cancel — фиксировать `cancelled_manual`. Pending-состояние для чертежа без текста.
+- **Description:** Создать `bot/handlers/intake.py`. Полный поток: голос/текст → STT → LLM → уточнения (FSM) по обязательным полям (`object_name`, `client_name/company_name`, `quantity`, `delivery_date`, продуктовые параметры) → поиск клиента (inline Да/Нет) → для балконов подтверждение дефолтов высоты/цвета → Excel → PDF → Sheets (белая ячейка) → YouGile → выбор даты (inline +3/+7/+14/своя) → Sheets (серая ячейка). `client_phone` не блокирует расчёт и собирается только по решению менеджера. Ошибки каждого шага: notify employee + admin + log failure + кнопка "🔄 Повторить". /cancel — фиксировать `cancelled_manual`. Pending-состояние для чертежа без текста.
 - **Skill:** code-writing
 - **Reviewers:** code-reviewer, test-reviewer
 - **Verify-smoke:** Ручная проверка через Telegram — отправить текстовую заявку, убедиться что PDF пришёл, строка в Sheets обновилась.
@@ -355,7 +357,7 @@ None
 ### Final Wave
 
 #### Task 17: Pre-deploy QA
-- **Description:** Acceptance testing: `pytest tests/` должен пройти. Ручная проверка всех AC из tech-spec: отправить голосовую заявку, текстовую заявку, заявку с чертежом, нестандартный запрос. Проверить PDF, Sheets, YouGile. Проверить дайджест, /recover, /report. Проверить что неавторизованный пользователь получает "Нет доступа".
+- **Description:** Acceptance testing: `pytest tests/` должен пройти. Ручная проверка всех AC из tech-spec: отправить голосовую заявку, текстовую заявку, заявку с чертежом, нестандартный запрос. Проверить PDF, Sheets, YouGile. Отдельно проверить, что без `object_name`, `client_name/company_name` и `delivery_date` бот не пускает заявку в расчёт. Проверить, что в PDF видны объект в строке `Коммерческое предложение` и пункт `11` с датой поставки. Проверить дайджест, /recover, /report. Проверить что неавторизованный пользователь получает "Нет доступа".
 - **Skill:** pre-deploy-qa
 - **Reviewers:** none
 
@@ -364,6 +366,8 @@ None
   - Отправить `/start` с admin-аккаунта → ответ бота
   - `/adduser <test_id> Тест` → подтверждение
   - Отправить тестовую заявку → PDF пришёл
+  - Убедиться, что в PDF есть объект в строке `Коммерческое предложение`
+  - Убедиться, что в PDF после хранения есть пункт `11` с датой поставки
   - Проверить строку в Google Sheets
   - `/listusers` → список
   - `/removeuser <test_id>` → удалён

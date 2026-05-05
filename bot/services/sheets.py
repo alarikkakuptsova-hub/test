@@ -10,6 +10,7 @@ from bot.config import config
 COLOR_WHITE = {"red": 1, "green": 1, "blue": 1}
 COLOR_GRAY = {"red": 0.85, "green": 0.85, "blue": 0.85}
 COLOR_GREEN = {"red": 0.56, "green": 0.93, "blue": 0.56}
+COLOR_TOLERANCE = 0.01
 
 SHEET_NAME = "План МОП по СО (копия)"
 STEP_COLUMN_MAP = {
@@ -248,7 +249,7 @@ def _cell_color(cell: dict[str, Any]) -> dict[str, float] | None:
 def _color_equals(actual: dict[str, float] | None, expected: dict[str, float]) -> bool:
     if actual is None:
         return False
-    return all(abs(actual.get(key, 0) - expected[key]) < 1e-9 for key in expected)
+    return all(abs(actual.get(key, 0) - expected[key]) <= COLOR_TOLERANCE for key in expected)
 
 
 def _get_col_a_with_format(service: Any) -> list[tuple[int, str, bool]]:

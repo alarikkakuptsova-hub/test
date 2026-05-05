@@ -151,3 +151,29 @@ def test_get_digest_rows_groups_rows(monkeypatch):
     assert len(result["overdue"]) == 1
     assert len(result["today"]) == 1
     assert len(result["no_plan"]) == 1
+
+
+def test_get_digest_rows_accepts_google_rounded_gray(monkeypatch):
+    today = datetime.now().date().strftime("%d.%m.%Y")
+    rounded_gray = {"red": 0.84705883, "green": 0.84705883, "blue": 0.84705883}
+    response = {
+        "sheets": [
+            {
+                "data": [
+                    {
+                        "rowData": [
+                            {
+                                "values": [{}, {}, {}, {}, {}, {"formattedValue": today, "userEnteredFormat": {"backgroundColor": rounded_gray}}],
+                            },
+                        ]
+                    }
+                ]
+            }
+        ]
+    }
+    monkeypatch.setattr(sheets, "get_service", lambda: DummyService([], grid_response=response))
+
+    result = sheets._get_digest_rows_sync()
+
+    assert len(result["today"]) == 1
+    assert len(result["no_plan"]) == 0

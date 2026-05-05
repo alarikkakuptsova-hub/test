@@ -1,4 +1,4 @@
-import pytest
+﻿import pytest
 
 from bot.services import llm
 
@@ -21,31 +21,157 @@ def test_param_map_structure():
             assert all(isinstance(item, str) for item in cell_ref)
 
 
+def test_build_prompt_enforces_russian_param_keys_and_quantity_rule():
+    prompt = llm._build_prompt("test text", None)
+
+    assert "все ключи внутри params должны быть ТОЛЬКО на русском языке" in prompt
+    assert "Нельзя использовать английские ключи вроде length, width, height, material, quantity." in prompt
+    assert "Если в тексте заявки встречается точное название продукта из каталога" in prompt
+    assert "quantity не является размером в мм, см или м" in prompt
+    assert "client_phone = телефон клиента как строка" in prompt
+    assert '"product_type":"Балконы / ограждения"' in prompt
+
+
+def test_build_catalog_hint_lists_products_with_param_names():
+    catalog = llm._build_catalog_hint()
+
+    assert f"- {llm.PRODUCT_BALCONIES} (params: длина)" in catalog
+    assert f"- {llm.PRODUCT_AC_BOXES} (params: длина, ширина, глубина)" in catalog
+
+
+def test_parse_response_normalizes_alias_keys_and_fills_fields_from_text():
+    raw = '{"product_type": null, "params": {"length": "2000", "height": "1200", "material": "черный металл"}, "missing": []}'
+    text = (
+        "Тип продукта: Балконы / ограждения. "
+        "Объект: ЖК Тест. "
+        "Клиент: ООО Тест. "
+        "Телефон: 79991234567. "
+        "Количество: 5. "
+        "Дата поставки: 20.05.2026."
+    )
+
+    result = llm._parse_response(raw, text)
+
+    assert result["product_type"] == llm.PRODUCT_BALCONIES
+    assert result["params"]["длина"] == "2000"
+    assert result["params"]["высота"] == "1200"
+    assert result["params"]["материал"] == "черный металл"
+    assert result["client_name"] == "ООО Тест"
+    assert result["client_phone"] == "79991234567"
+    assert result["object_name"] == "ЖК Тест"
+    assert result["quantity"] == 5
+    assert result["delivery_date"] == "20.05.2026"
+    assert result["missing"] == []
+
+
+def test_extract_phone_prefers_labeled_phone_over_numeric_markers():
+    text = "Клиент: TEST_20260505-122350. Телефон: +79991234567. Количество: 5."
+
+    assert llm._extract_phone(text) == "+79991234567"
+
+
+def test_extract_delivery_date_from_labeled_text():
+    text = "Желаемая дата поставки: 20.05.2026"
+
+    assert llm._extract_delivery_date(text) == "20.05.2026"
+
+
+def test_pre_extract_from_text_returns_complete_structured_request():
+    text = (
+        "Тип продукта: Балконы / ограждения. "
+        "Объект: ЖК Тест Task18. "
+        "Клиент: ООО Тест Т18. "
+        "Телефон: 79991234567. "
+        "Количество: 5. "
+        "Дата поставки: 20.05.2026. "
+        "Длина: 2000. "
+        "Высота: 1200. "
+        "Материал: черный металл."
+    )
+
+    result = llm._pre_extract_from_text(text)
+
+    assert result == {
+        "product_type": llm.PRODUCT_BALCONIES,
+        "params": {
+            "длина": "2000",
+        },
+        "missing": [],
+        "client_name": "ООО Тест Т18",
+        "client_phone": "79991234567",
+        "object_name": "ЖК Тест Task18",
+        "quantity": 5,
+        "delivery_date": "20.05.2026",
+    }
+
+
 @pytest.mark.asyncio
-async def test_extract_params_mock(monkeypatch):
-    async def _run():
-        return await llm.extract_params("test text")
+async def test_extract_params_skips_ollama_for_complete_structured_request(monkeypatch):
+    text = (
+        "Тип продукта: Балконы / ограждения. "
+        "Объект: ЖК Тест Task18. "
+        "Клиент: ООО Тест Т18. "
+        "Телефон: 79991234567. "
+        "Количество: 5. "
+        "Дата поставки: 20.05.2026. "
+        "Длина: 2000. "
+        "Высота: 1200. "
+        "Материал: черный металл."
+    )
+
+    monkeypatch.setattr(llm, "_call_ollama", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("Ollama should not be called")))
+
+    result = await llm.extract_params(text)
+
+    assert result["product_type"] == llm.PRODUCT_BALCONIES
+    assert result["client_name"] == "ООО Тест Т18"
+    assert result["object_name"] == "ЖК Тест Task18"
+    assert result["quantity"] == 5
+    assert result["delivery_date"] == "20.05.2026"
+    assert result["missing"] == []
+
+
+@pytest.mark.asyncio
+async def test_extract_params_skips_ollama_for_incomplete_structured_request(monkeypatch):
+    text = (
+        "Тип продукта: Балконы / ограждения. "
+        "Количество: 5. "
+        "Длина: 2000."
+    )
 
     monkeypatch.setattr(
         llm,
         "_call_ollama",
-        lambda text, product_type=None: """
-```json
-{"product_type":"Балконы / ограждения","params":{"длина":"2000","высота":"900"},"missing":["материал"],"client_name":"Иван","client_phone":"+79990000000"}
-```
-""".strip(),
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("Ollama should not be called")),
     )
 
-    result = await _run()
+    result = await llm.extract_params(text)
+
+    assert result["product_type"] == llm.PRODUCT_BALCONIES
+    assert result["params"] == {"длина": "2000"}
+    assert result["quantity"] == 5
+    assert result["missing"] == ["client_name", "object_name", "delivery_date"]
+
+
+@pytest.mark.asyncio
+async def test_extract_params_mock(monkeypatch):
+    monkeypatch.setattr(
+        llm,
+        "_call_ollama",
+        lambda text, product_type=None: '{"product_type":"Балконы / ограждения","params":{"длина":"2000"},"missing":[],"client_name":"Иван","client_phone":"+79990000000"}',
+    )
+
+    result = await llm.extract_params("test text")
 
     assert result == {
         "product_type": "Балконы / ограждения",
-        "params": {"длина": "2000", "высота": "900"},
-        "missing": ["материал"],
+        "params": {"длина": "2000"},
+        "missing": ["object_name", "quantity", "delivery_date"],
         "client_name": "Иван",
         "client_phone": "+79990000000",
         "object_name": None,
         "quantity": None,
+        "delivery_date": None,
     }
 
 
@@ -58,9 +184,10 @@ async def test_extract_params_invalid_json(monkeypatch):
     assert result == {
         "product_type": None,
         "params": {},
-        "missing": [],
+        "missing": ["client_name", "object_name", "quantity", "delivery_date"],
         "client_name": None,
         "client_phone": None,
         "object_name": None,
         "quantity": None,
+        "delivery_date": None,
     }

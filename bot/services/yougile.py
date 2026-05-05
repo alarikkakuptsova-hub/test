@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import aiohttp
+from pathlib import Path
 
 from bot.config import config
 from bot.services.llm import (
@@ -31,7 +32,6 @@ def _get_session() -> aiohttp.ClientSession:
         _session = aiohttp.ClientSession(
             headers={
                 "Authorization": f"Bearer {config.YOUGILE_API_KEY}",
-                "Content-Type": "application/json",
             }
         )
     return _session
@@ -48,6 +48,22 @@ async def create_card(product_type: str, contact_name: str, object_name: str, pa
         "description": _build_description(contact_name, product_type, params),
     }
     return await _create_task(payload)
+
+
+async def attach_offer_pdf(task_id: str, pdf_path: str) -> str:
+    pdf_file = Path(pdf_path)
+    if not pdf_file.exists():
+        raise FileNotFoundError(pdf_path)
+
+    upload = await _upload_file(pdf_file)
+    full_url = str(upload["fullUrl"])
+    await _post_chat_message(
+        task_id,
+        text=f"КП: {full_url}",
+        text_html=f'<p>КП: <a href="{full_url}">{pdf_file.name}</a></p>',
+        label="КП",
+    )
+    return full_url
 
 
 async def create_manager_task(contact_name: str, product_type: str) -> str:
@@ -72,6 +88,29 @@ async def _create_task(payload: dict) -> str:
         response.raise_for_status()
         data = await response.json()
     return str(data["id"])
+
+
+async def _upload_file(pdf_file: Path) -> dict:
+    session = _get_session()
+    form = aiohttp.FormData()
+    with pdf_file.open("rb") as fh:
+        form.add_field("file", fh, filename=pdf_file.name, content_type="application/pdf")
+        async with session.post(f"{YOUGILE_BASE_URL}/upload-file", data=form) as response:
+            response.raise_for_status()
+            return await response.json()
+
+
+async def _post_chat_message(task_id: str, text: str, text_html: str, label: str) -> int:
+    session = _get_session()
+    payload = {
+        "text": text,
+        "textHtml": text_html,
+        "label": label,
+    }
+    async with session.post(f"{YOUGILE_BASE_URL}/chats/{task_id}/messages", json=payload) as response:
+        response.raise_for_status()
+        data = await response.json()
+    return int(data["id"])
 
 
 def _build_description(contact_name: str, product_type: str, params: dict) -> str:

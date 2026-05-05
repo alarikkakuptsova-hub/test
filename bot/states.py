@@ -8,6 +8,9 @@ class IntakeForm(StatesGroup):
     waiting_client_confirm = State()
     waiting_drawing = State()
     waiting_next_date = State()
+    waiting_defaults_confirm = State()
+    waiting_default_height = State()
+    waiting_default_color = State()
 
 
 class DigestCallback(StatesGroup):

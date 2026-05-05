@@ -443,3 +443,168 @@ Documentation updated: `architecture.md`, `patterns.md`, `docs/request-flow.md` 
 Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-reviewer agent on every .py edit) + mandatory `/done` rule in `CLAUDE.md`.
 
 **Phase status:** `work/phase-1-mop/` remains open. Task 18 is still `in_progress` — blocked on Ollama. Code, tests, and docs are green. Live end-to-end QA (LLM → PDF → Sheets → YouGile) deferred until Ollama is updated and `ollama serve` is confirmed reachable.
+
+## Task 18: Post-deploy QA - live re-check (2026-05-05)
+
+**Status:** In progress - blocked on LLM extraction quality
+**Agent:** main agent
+
+### What was verified (PASS)
+- `http://localhost:11434/api/tags` responds and exposes `qwen2.5:7b`
+- Direct Ollama `generate` request succeeds for a simple JSON prompt
+- `python -m bot.main` starts under real network access and stays alive without startup traceback
+- Google Sheets service account can open the target spreadsheet and resolve target tab `План МОП по СО (копия)` with `sheetId=355444694`
+- Excel COM export works on the target machine: PDF created at `data/temp/task18-live-check.pdf`
+
+### What failed (BLOCKER)
+- Live `llm.extract_params()` on representative intake text is not reliable enough for production flow:
+  - short natural request returned `product_type=None`, English param keys, and missed `object_name`, `quantity`, and client fields
+  - explicit structured request returned wrong `product_type` (`Реечные фасады` instead of `Балконы / ограждения`), missed `object_name`, and mapped `quantity=2000`
+
+### Safety decision
+- No live Google Sheets row and no live YouGile card were created in this re-check.
+- Reason: creating downstream artifacts from a known-bad LLM parse would pollute production systems with invalid data.
+
+### New blocker
+- Task 18 is no longer blocked on Ollama availability.
+- Current blocker is the LLM extraction layer: schema adherence and field accuracy are not sufficient for the live text intake flow.
+
+### Next step
+1. Fix or tune the live LLM extraction path (`bot/services/llm.py`) so it returns correct `product_type`, `object_name`, `quantity`, `client_name`, and `client_phone`
+2. Re-run the same live text intake check
+3. Only after a correct parse, create one marked test row in Google Sheets and one marked test card in YouGile and record their exact locations here
+
+## Task 18: Post-deploy QA - deterministic extraction + live artifact set (2026-05-05)
+
+**Status:** In progress
+**Agent:** main agent
+
+### What changed
+- Added deterministic pre-parse in `bot/services/llm.py` for structured/labeled requests before Ollama fallback
+- Added post-processing for product aliases, Russian param keys, and labeled fields
+- Increased Ollama timeout to 120 seconds for fallback cases
+
+### Verification
+- `pytest tests/test_llm_mapping.py tests/test_intake_logic.py -q` -> **14 passed**
+- Structured request now resolves end-to-end without depending on Ollama latency for the main labeled fields
+
+### Live artifact set (canonical test record)
+- PDF: `data/temp/task18-clean-20260505-122350.pdf`
+- Google Sheets:
+  - tab: `План МОП по СО (копия)`
+  - object row: `A91` = `TEST_OBJECT_TASK18_20260505-122350`
+  - contractor row: `A92` = `TEST_CLIENT_T18_20260505-122350`
+  - product row: `A93:D93`
+  - product value: `Балконы / ограждения (длина 2000, высота 1200)`
+  - КП date cell: `D93` = `05.05.2026`
+- YouGile card: `97c35b3f-a2f9-46e4-b9e0-7fd61c141505`
+
+### Notes
+- An earlier exploratory artifact set was created before the clean ASCII-marked run:
+  - Google Sheets product row: `A90:D90`
+  - YouGile card: `01cb4915-bd56-4e13-91ac-1b0ebad396a0`
+- The clean ASCII-marked set above should be treated as the canonical Task 18 verification artifact.
+
+### Remaining
+- Full front-door Telegram intake verification is still not recorded as complete in this entry.
+- Digest delivery / deferred digest window still needs final PASS/FAIL documentation.
+
+## Task 18: Post-deploy QA - live Telegram and balcony follow-up (2026-05-05)
+
+**Status:** In progress
+**Agent:** user + main agent
+
+### What was verified (PASS)
+- Front-door Telegram intake completed successfully after runtime conflict cleanup:
+  - live bot conflict (`TelegramConflictError`) resolved by stopping duplicate polling processes
+  - new live request created: `request_id=21`
+  - final status in SQLite: `completed`
+  - contact created: `TEST_CLIENT_BALCONY_V3 / +79991234567`
+  - PDF created: `data/temp/request-21.pdf`
+- PDF delivery to Telegram was fixed:
+  - switching from `FSInputFile` to `BufferedInputFile` removed the unicode-path delivery failure
+  - user confirmed that the PDF arrived in the Telegram chat
+- Digest callback path was verified live:
+  - digest message delivered
+  - callback button `Выполнено` became available after sheets-side fix
+  - user confirmed callback interaction completed
+
+### Product-level findings from live balcony validation
+- The original balcony PDF content did not match the request:
+  - request length was `2000 мм`
+  - generated КП showed default calculator value `3660`
+- Root cause:
+  - balcony mapping wrote to `КП!B5/B6/B7`
+  - real input cells are on sheet `Балконы`
+- Confirmed calculator input cells for balcony product:
+  - `Балконы!C4` -> length
+  - `Балконы!C5` -> overall height
+  - `Балконы!C10` -> color
+  - `Балконы!C15` -> quantity
+
+### Follow-up changes made after live validation
+- Balcony flow now enforces and/or documents the following behavior:
+  - request must not proceed without `object_name`, `client_name/company_name`, `quantity`, and `delivery_date`
+  - `client_phone` is optional
+  - balcony defaults are surfaced to the manager before calculation:
+    - height `1250 мм`
+    - color `RAL 9005`
+- КП layout rules updated in code and docs:
+  - title line must include `Объект "<OBJECT_NAME>"`
+  - after storage block, item `11` must be added:
+    - `Желаемая дата поставки на объект: <DD.MM.YYYY>`
+- Documentation synchronized in project knowledge:
+  - `product-rules.md`
+  - `architecture.md`
+  - `docs/request-flow.md`
+
+### Remaining before Task 18 can be closed
+- Re-run one final live balcony request on the updated code and visually confirm:
+  - required-field gating works as intended
+  - title line in КП includes object name
+  - item `11` with delivery date is visible in КП
+- After that, sync `user-spec.md` and `tech-spec.md`, then move Task 18 to `done`.
+## Task 18: Post-deploy QA - final pass (2026-05-05)
+
+**Status:** PASS  
+**Agent:** user + main agent
+
+### Final live verification
+- Incomplete balcony request no longer stalls and no longer asks fields one by one:
+  - user confirmed that the bot responded correctly
+  - missing `object_name`, `client_name/company_name`, and `delivery_date` are now requested in one grouped follow-up
+  - the same follow-up path now accepts both text and voice replies
+- Full balcony flow passed again after the grouped follow-up and YouGile PDF-posting updates:
+  - latest completed requests in SQLite: `request_id=26`, `request_id=27`
+  - latest generated PDF: `data/temp/request-27.pdf`
+  - user confirmed the end-to-end flow works
+
+### Latest verified artifacts
+- Google Sheets, tab `План МОП по СО (копия)`:
+  - `A110 = ЖК Скворечник`
+  - `A111 = Аксис`
+  - `A112 = Балконы / ограждения (длина 2000, количество 5)`
+  - `D112 = 05.05.2026`
+- YouGile:
+  - latest balcony card: `fda5f7d0-31b3-4bb0-a24d-51e74c5ea5f7`
+  - title: `ЖК Скворечник — Балконы / ограждения`
+  - task chat contains КП/PDF message with uploaded file URL ending in `request-27.pdf`
+
+### Product/UX result
+- Bot keeps the original fast voice-first idea of the product:
+  - voice intake works
+  - if required fields are missing, manager is not dragged through one-field-at-a-time questioning
+  - grouped follow-up reduces friction and lets the manager answer in one message
+- Balcony defaults remain explicit before calculation:
+  - height `1250 мм`
+  - color `RAL 9005`
+- PDF rules are verified in live use:
+  - object is included in the `Коммерческое предложение` title line
+  - item `11` with desired delivery date is present after the storage block
+
+### Documentation sync
+- `user-spec.md` and `tech-spec.md` were checked against the final live behavior and already match it.
+- No further spec corrections were required during closure.
+
+### Closure note
+- Task 18 is now considered fully verified and can be moved from `in_progress` to `done`.
