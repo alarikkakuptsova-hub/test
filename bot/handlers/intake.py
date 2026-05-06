@@ -33,6 +33,9 @@ router = Router()
 RETRY_BUTTON_TEXT = "Повторить незавершённые шаги"
 DEFAULTS_SEPARATOR_TEXT = "Изменить значения"
 CALCULATING_TEXT = "Рассчитываю, подождите..."
+STT_TOO_SHORT_TEXT = "Не расслышал, повторите или напишите текстом."
+STT_MIN_LENGTH = 10
+LLM_PROCESSING_TEXT = f"⏳ Обрабатываю Ваш запрос. На размышление потрачу до {llm.OLLAMA_TIMEOUT // 60} мин."
 
 PARAM_QUESTION: dict[str, str] = {
     "object_name": "Для какого объекта расчёт? Укажите название ЖК или объекта.",
@@ -101,6 +104,20 @@ def _is_balcony_flow(data: dict[str, Any]) -> bool:
     return data.get("product_type") == llm.PRODUCT_BALCONIES
 
 
+def _apply_balcony_length_routing(data: dict[str, Any]) -> str:
+    """If product is balcony and length > 4000mm, reroute to smoke passages product."""
+    product_type = data.get("product_type")
+    if product_type != llm.PRODUCT_BALCONIES:
+        return product_type
+    length_raw = data.get("params", {}).get("длина")
+    if not length_raw:
+        return product_type
+    length_mm = llm.normalize_length_to_mm(str(length_raw))
+    if length_mm is None:
+        return product_type
+    return llm.resolve_balcony_product_by_length(length_mm)
+
+
 def _build_defaults_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
@@ -135,19 +152,15 @@ def _build_order_meta(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _render_completed_caption(result: dict[str, Any]) -> str:
-    lines = ["Заявка принята. Прикладываю готовое КП."]
+    lines = ["✅ Заявка принята. Прикладываю готовое КП."]
 
     row = result.get("row")
     if row:
-        lines.append(f"✅ Google Sheets: строка {row}")
+        lines.append("✅ Данные внесены в CRM")
 
     yougile_task_id = result.get("yougile_task_id")
     if yougile_task_id:
-        lines.append(f"✅ YouGile: карточка {yougile_task_id}")
-
-    yougile_offer_url = result.get("yougile_offer_url")
-    if yougile_offer_url:
-        lines.append(f"Ссылка на КП в YouGile: {yougile_offer_url}")
+        lines.append("✅ Задача поставлена менеджеру")
 
     return "\n".join(lines)
 
@@ -259,6 +272,20 @@ def _render_balcony_defaults_summary(data: dict[str, Any]) -> str:
 
 async def _request_order_confirmation(state: FSMContext) -> dict[str, Any]:
     data = await state.get_data()
+    routed_product = _apply_balcony_length_routing(data)
+    if routed_product != data.get("product_type"):
+        await state.update_data(product_type=routed_product)
+        data = await state.get_data()
+    # Normalize balcony length to mm in params
+    if data.get("product_type") in (llm.PRODUCT_BALCONIES, llm.PRODUCT_SMOKE_PASSAGES):
+        params = dict(data.get("params", {}))
+        raw_length = params.get("длина")
+        if raw_length:
+            length_mm = llm.normalize_length_to_mm(str(raw_length))
+            if length_mm is not None:
+                params["длина"] = str(length_mm)
+                await state.update_data(params=params)
+                data = await state.get_data()
     await state.set_state(IntakeForm.waiting_confirm)
     return {"status": "confirm_order", "summary": _render_order_summary(data)}
 
@@ -274,6 +301,7 @@ async def start_intake_flow(
     try:
         extracted = await llm.extract_params(text, product_type=None)
     except Exception:
+        logger.exception("LLM extraction failed for request_id=%s user_id=%s", request_id, user_id)
         await db.log_failure(user_id, request_id, "llm")
         await db.update_request(request_id, "error", error_type="llm")
         return {
@@ -805,6 +833,10 @@ async def on_voice(message: Message, bot: Bot, state: FSMContext) -> None:
         text = await stt.transcribe(tmp_path)
     finally:
         os.unlink(tmp_path)
+    if len(text) < STT_MIN_LENGTH:
+        await message.answer(STT_TOO_SHORT_TEXT)
+        return
+    await message.answer(LLM_PROCESSING_TEXT)
     result = await start_intake_flow(
         message.from_user.id,
         text,
@@ -824,6 +856,9 @@ async def on_waiting_param_voice(message: Message, bot: Bot, state: FSMContext) 
         text = await stt.transcribe(tmp_path)
     finally:
         os.unlink(tmp_path)
+    if len(text) < STT_MIN_LENGTH:
+        await message.answer(STT_TOO_SHORT_TEXT)
+        return
     await _handle_waiting_param_input(message, state, text)
 
 
@@ -868,6 +903,7 @@ async def on_document(message: Message, bot: Bot, state: FSMContext) -> None:
 
 @router.message(F.text & ~F.text.startswith("/"), StateFilter(None))
 async def on_text(message: Message, state: FSMContext) -> None:
+    await message.answer(LLM_PROCESSING_TEXT)
     result = await start_intake_flow(
         message.from_user.id,
         message.text or "",

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from datetime import date as _date
 from typing import Any
 
 import httpx
@@ -11,6 +12,7 @@ from bot.config import config
 from bot.locks import stt_llm_lock
 
 OLLAMA_MODEL = "qwen2.5:7b"
+OLLAMA_TIMEOUT = 300
 FALLBACK_RESULT = {
     "product_type": None,
     "params": {},
@@ -25,7 +27,8 @@ FALLBACK_RESULT = {
 
 PRODUCT_REECHED_FACADES = "Реечные фасады"
 PRODUCT_REECHED_CEILINGS = "Реечные потолки"
-PRODUCT_BALCONIES = "Балконы / ограждения"
+PRODUCT_BALCONIES = "Ограждения для застеклённых лоджий"
+BALCONY_LENGTH_THRESHOLD_MM = 4000
 PRODUCT_AC_BOXES = "Короба кондиционеров"
 PRODUCT_SMOKE_PASSAGES = "Незадымляемые переходы"
 
@@ -73,7 +76,15 @@ REQUIRED_PARAMS: dict[str, list[str]] = {
 PRODUCT_ALIASES: dict[str, tuple[str, ...]] = {
     PRODUCT_REECHED_FACADES: ("реечные фасады", "фасады"),
     PRODUCT_REECHED_CEILINGS: ("реечные потолки", "потолки"),
-    PRODUCT_BALCONIES: ("балконы / ограждения", "балконные ограждения", "ограждения"),
+    PRODUCT_BALCONIES: (
+        "ограждения для застеклённых лоджий",
+        "ограждения для застекленных лоджий",
+        "балконы / ограждения",
+        "балконные ограждения",
+        "ограждения лоджий",
+        "ограждения балконов",
+        "ограждения",
+    ),
     PRODUCT_AC_BOXES: ("короба кондиционеров", "короба для кондиционеров", "короба"),
     PRODUCT_SMOKE_PASSAGES: ("незадымляемые переходы", "переходы"),
 }
@@ -88,6 +99,23 @@ PARAM_KEY_ALIASES = {
     "color": "цвет",
     "type": "тип",
     "quantity": "количество",
+}
+
+_ORDINAL_NUMBERS: dict[str, int] = {
+    "первого": 1, "второго": 2, "третьего": 3, "четвертого": 4, "четвёртого": 4,
+    "пятого": 5, "шестого": 6, "седьмого": 7, "восьмого": 8, "девятого": 9,
+    "десятого": 10, "одиннадцатого": 11, "двенадцатого": 12, "тринадцатого": 13,
+    "четырнадцатого": 14, "пятнадцатого": 15, "шестнадцатого": 16, "семнадцатого": 17,
+    "восемнадцатого": 18, "девятнадцатого": 19, "двадцатого": 20,
+    "двадцать первого": 21, "двадцать второго": 22, "двадцать третьего": 23,
+    "двадцать четвертого": 24, "двадцать четвёртого": 24, "двадцать пятого": 25,
+    "двадцать шестого": 26, "двадцать седьмого": 27, "двадцать восьмого": 28,
+    "двадцать девятого": 29, "тридцатого": 30, "тридцать первого": 31,
+}
+
+_MONTH_NAMES: dict[str, int] = {
+    "января": 1, "февраля": 2, "марта": 3, "апреля": 4, "мая": 5, "июня": 6,
+    "июля": 7, "августа": 8, "сентября": 9, "октября": 10, "ноября": 11, "декабря": 12,
 }
 
 PARAM_PATTERNS: dict[str, tuple[str, ...]] = {
@@ -129,8 +157,10 @@ def _call_ollama(text: str, product_type: str | None = None) -> str:
             "prompt": prompt,
             "stream": False,
             "format": "json",
+            "options": {"num_predict": 400},
+            "keep_alive": -1,
         },
-        timeout=120.0,
+        timeout=300.0,
     )
     response.raise_for_status()
     payload = response.json()
@@ -335,7 +365,7 @@ def _parse_response(raw_text: str, source_text: str = "") -> dict[str, Any]:
     result["product_type"] = payload.get("product_type")
     result["params"] = payload.get("params") if isinstance(payload.get("params"), dict) else {}
     result["client_name"] = payload.get("client_name")
-    result["client_phone"] = payload.get("client_phone")
+    result["client_phone"] = _normalize_phone(payload.get("client_phone"))
     result["object_name"] = payload.get("object_name") or None
     result["quantity"] = payload.get("quantity") or None
     result["delivery_date"] = payload.get("delivery_date") or None
@@ -396,10 +426,47 @@ def _resolve_product_type(source_text: str, current_product_type: Any) -> str | 
     return current_product_type if isinstance(current_product_type, str) else None
 
 
+def _parse_russian_word_date(text: str) -> str | None:
+    ordinals_sorted = sorted(_ORDINAL_NUMBERS, key=len, reverse=True)
+    ordinal_pat = "|".join(re.escape(o) for o in ordinals_sorted)
+    month_pat = "|".join(re.escape(m) for m in _MONTH_NAMES)
+    pattern = rf"\b({ordinal_pat}|\d{{1,2}})\s+({month_pat})(?:\s+(\d{{4}}))?"
+    match = re.search(pattern, text.lower())
+    if not match:
+        return None
+
+    day_raw, month_raw, year_raw = match.group(1), match.group(2), match.group(3)
+    day = _ORDINAL_NUMBERS.get(day_raw) or (int(day_raw) if day_raw.isdigit() else None)
+    month = _MONTH_NAMES.get(month_raw)
+    if day is None or month is None or not (1 <= day <= 31):
+        return None
+
+    today = _date.today()
+    year = int(year_raw) if year_raw else today.year
+    try:
+        candidate = _date(year, month, day)
+    except ValueError:
+        return None
+    if not year_raw and candidate < today:
+        year += 1
+        try:
+            candidate = _date(year, month, day)
+        except ValueError:
+            return None
+    return candidate.strftime("%d.%m.%Y")
+
+
 def _extract_client_name(source_text: str) -> str | None:
     labeled = _extract_labeled_value(source_text, ("клиент", "заказчик", "контрагент"))
     if labeled:
         return labeled
+
+    no_colon = re.search(
+        r"(?i:клиент|заказчик|контрагент)\s+([А-ЯЁ][А-Яа-яЁё\-]+(?:\s+[А-ЯЁ][А-Яа-яЁё\-]+){0,2})",
+        source_text,
+    )
+    if no_colon:
+        return no_colon.group(1).strip()
 
     company = re.search(r"\b(ООО|ИП|АО)\s+[^.,;\n]+", source_text)
     if company:
@@ -426,6 +493,36 @@ def _extract_object_name(source_text: str) -> str | None:
     if match:
         return match.group(1).strip(" .,;")
     return None
+
+
+def normalize_length_to_mm(value: str) -> int | None:
+    """Convert length string to mm. Values < 100 treated as meters, >= 100 as mm."""
+    cleaned = value.strip().replace(",", ".").replace(" ", "")
+    try:
+        num = float(cleaned)
+    except ValueError:
+        return None
+    if num <= 0:
+        return None
+    if num < 100:
+        return round(num * 1000)
+    return round(num)
+
+
+def resolve_balcony_product_by_length(length_mm: int) -> str:
+    """Return correct product type based on length."""
+    if length_mm > BALCONY_LENGTH_THRESHOLD_MM:
+        return PRODUCT_SMOKE_PASSAGES
+    return PRODUCT_BALCONIES
+
+
+def _normalize_phone(value: Any) -> str | None:
+    if not value or not isinstance(value, str):
+        return None
+    digits = re.sub(r"[^\d+]", "", value)
+    if len(digits) < 7:
+        return None
+    return digits
 
 
 def _extract_phone(source_text: str) -> str | None:
@@ -466,7 +563,7 @@ def _extract_delivery_date(source_text: str) -> str | None:
     )
     if inline:
         return inline.group(1)
-    return None
+    return _parse_russian_word_date(source_text)
 
 
 def _extract_delivery_city(source_text: str) -> str | None:

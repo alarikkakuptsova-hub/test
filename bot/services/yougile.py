@@ -33,7 +33,7 @@ YOUGILE_BASE_URL = "https://ru.yougile.com/api-v2"
 YOUGILE_WEB_BASE_URL = "https://ru.yougile.com"
 
 CALCULATOR_CARD_TITLES = {
-    PRODUCT_BALCONIES: "Балконные ограждения (застекленные лоджии)",
+    PRODUCT_BALCONIES: "Калькуляция_балконные_ограждения_для застекленных лоджий",
     PRODUCT_SMOKE_PASSAGES: "Ограждения незадымляемых переходов КП + Спецка",
     PRODUCT_AC_BOXES: "Короба кондиционеров + КП автомат",
     PRODUCT_REECHED_FACADES: "Реечный фасад и профнастил +КП (для клиентов и менеджеров)",

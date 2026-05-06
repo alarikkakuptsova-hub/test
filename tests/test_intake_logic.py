@@ -113,7 +113,7 @@ async def test_unknown_product(monkeypatch):
 @pytest.mark.asyncio
 async def test_cancel_updates_request_status():
     state = DummyState()
-    request_id = await db.create_request(user_id=5, product_type='Балконы / ограждения', status='started')
+    request_id = await db.create_request(user_id=5, product_type='Ограждения для застеклённых лоджий', status='started')
     await state.update_data(request_id=request_id)
 
     result = await intake.cancel_flow(state)
@@ -240,7 +240,7 @@ def test_render_order_summary_includes_common_fields_and_params():
         }
     )
 
-    assert 'Продукт: Балконы / ограждения' in summary
+    assert 'Продукт: Ограждения для застеклённых лоджий' in summary
     assert 'Телефон: не указан' in summary
     assert 'Город поставки: Хабаровск' in summary
     assert '- Длина: 2000' in summary
@@ -350,8 +350,8 @@ async def test_completed_response_sends_pdf_when_file_exists():
 
         assert len(message.documents) == 1
         assert 'КП' in message.documents[0][1]
-        assert 'Google Sheets: строка 112' in message.documents[0][1]
-        assert 'YouGile: карточка task-123' in message.documents[0][1]
+        assert 'CRM' in message.documents[0][1]
+        assert 'менеджеру' in message.documents[0][1]
         assert message.answers == []
     finally:
         if pdf_path.exists():
