@@ -21,9 +21,11 @@ Each Excel calculator has a named range `МЕСТО_ЧЕРТЕЖА` on the КП 
 
 ### Google Sheets color encoding
 Cell background colors carry business meaning — never set them arbitrarily:
-- **White + date** = action completed (written by bot automatically after КП send)
-- **Gray + date** = next step planned (written after employee picks a date)
-- **Green** = manager confirmed done via digest button (written on callback)
+- **Gray + date** = task is planned
+- **Red + date** = task is priority
+- **Yellow + date** = task is in progress
+- **Green + date** = task is done
+- **White + date** = КП was created by the bot; it is not treated as an active digest task unless manually colored as a task status
 
 ### Intake FSM: special fields vs params dict
 `object_name` and `quantity` are stored as **dedicated FSM state keys**, not inside the `params` dict. When `answer_missing_param()` processes these fields, it writes them via `extra` kwargs directly into FSM state. All other product parameters go into `params`. `PARAM_QUESTION` dict in `bot/handlers/intake.py` maps these field names to human-readable follow-up questions; `_question_for()` falls back to the raw field name if missing.
@@ -103,12 +105,19 @@ When writing a new order:
 
 ### Morning digest logic
 
-**Section order:** Overdue (date < today, not green) → Today (date = today) → No plan (no gray cell in any step column).
+Digest reads task columns `E:P` from the real planning sheet. The column name is the task name.
+
+**Section order:** Overdue (date < today, not green) → Today (date = today, not green).
+
+Rows without a task date are not listed in Telegram. Missing dates are assigned manually in Google Sheets to keep the digest short.
 
 **Digest button actions:**
 - `✅ Выполнено` → cell turns green
 - `📅 Перенести` → bot asks new date → gray cell updated with new date
-- `📅 Назначить` (no-plan items) → bot asks step type + date → gray cell created
+
+### Evening digest logic
+
+At 18:00 on weekdays the bot sends a digest of tasks marked green with today's date. This answers "what was done today" from the same planning sheet.
 
 ### YouGile card format
 

@@ -42,12 +42,8 @@ def test_intake_form_states_declared():
 def test_digest_callback_states_declared():
     states = {
         DigestCallback.waiting_reschedule_date.state,
-        DigestCallback.waiting_assign_step.state,
-        DigestCallback.waiting_assign_date.state,
     }
 
     assert states == {
         "DigestCallback:waiting_reschedule_date",
-        "DigestCallback:waiting_assign_step",
-        "DigestCallback:waiting_assign_date",
     }

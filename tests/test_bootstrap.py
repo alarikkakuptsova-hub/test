@@ -47,13 +47,14 @@ class FakeMessage:
         self.answer = AsyncMock()
 
 
-def test_create_scheduler_registers_four_jobs() -> None:
+def test_create_scheduler_registers_five_jobs() -> None:
     scheduler = scheduler_module.create_scheduler(FakeBot())
     jobs = scheduler.get_jobs()
 
-    assert len(jobs) == 4
+    assert len(jobs) == 5
     assert [job.id for job in jobs] == [
         "morning_digest",
+        "evening_digest",
         "daily_report",
         "weekly_report",
         "monthly_report",

@@ -17,8 +17,6 @@ class IntakeForm(StatesGroup):
 
 class DigestCallback(StatesGroup):
     waiting_reschedule_date = State()
-    waiting_assign_step = State()
-    waiting_assign_date = State()
 
 
 class ReportState(StatesGroup):

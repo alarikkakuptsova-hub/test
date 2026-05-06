@@ -8,15 +8,30 @@ from typing import Any
 from bot.config import config
 
 COLOR_WHITE = {"red": 1, "green": 1, "blue": 1}
-COLOR_GRAY = {"red": 0.85, "green": 0.85, "blue": 0.85}
-COLOR_GREEN = {"red": 0.56, "green": 0.93, "blue": 0.56}
+COLOR_GRAY = {"red": 0.6, "green": 0.6, "blue": 0.6}
+COLOR_PRIORITY = {"red": 0.8784314, "green": 0.4, "blue": 0.4}
+COLOR_IN_PROGRESS = {"red": 1, "green": 0.8980392, "blue": 0.6}
+COLOR_GREEN = {"red": 0.41568628, "green": 0.65882355, "blue": 0.30980393}
+LEGACY_COLOR_GREEN = {"red": 0.56, "green": 0.93, "blue": 0.56}
 COLOR_TOLERANCE = 0.01
 
 SHEET_NAME = "План МОП по СО (копия)"
+TASK_HEADER_ROW = 7
+TASK_START_COL = 4
+TASK_END_COL = 15
 STEP_COLUMN_MAP = {
-    "Счет+Договор": 6,
-    "Монтаж": 7,
-    "Другое": 8,
+    "КП": 4,
+    "Счет+Договор": 5,
+    "Запрос на сроки производства": 6,
+    "Запрос логистам на стоимость доставки": 7,
+    "Спецификация": 8,
+    "Оплата": 9,
+    "Чертеж от Александра": 10,
+    "Заказ на производство": 11,
+    "Заказ на закуп": 12,
+    "Контроль сроков производства": 13,
+    "Запрос логистам на доставку": 14,
+    "Отгрузка УПД": 15,
 }
 
 STEP_LABEL_BY_COLUMN = {value: key for key, value in STEP_COLUMN_MAP.items()}
@@ -57,6 +72,11 @@ async def mark_done(row: int, col: int) -> None:
 async def get_digest_rows() -> dict[str, list]:
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(None, _get_digest_rows_sync)
+
+
+async def get_done_today_rows() -> list:
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, _get_done_today_rows_sync)
 
 
 def get_service() -> Any:
@@ -163,6 +183,38 @@ def _mark_done_sync(row: int, col: int) -> None:
 
 
 def _get_digest_rows_sync() -> dict[str, list]:
+    rows = _get_sheet_rows_with_format()
+    headers = _task_headers(rows)
+    result = {"overdue": [], "today": []}
+    today = date.today()
+
+    for item in _iter_task_cells(rows, headers):
+        parsed_date = _parse_sheet_date(item["date"])
+        if parsed_date is None or _is_done_color(item.get("color")):
+            continue
+        if parsed_date < today:
+            result["overdue"].append(item)
+        elif parsed_date == today:
+            result["today"].append(item)
+
+    return result
+
+
+def _get_done_today_rows_sync() -> list:
+    rows = _get_sheet_rows_with_format()
+    headers = _task_headers(rows)
+    today = date.today()
+    result = []
+
+    for item in _iter_task_cells(rows, headers):
+        parsed_date = _parse_sheet_date(item["date"])
+        if parsed_date == today and _is_done_color(item.get("color")):
+            result.append(item)
+
+    return result
+
+
+def _get_sheet_rows_with_format() -> list[dict[str, Any]]:
     service = get_service()
     response = (
         service.spreadsheets()
@@ -178,13 +230,29 @@ def _get_digest_rows_sync() -> dict[str, list]:
         )
         .execute()
     )
-    rows = response.get("sheets", [{}])[0].get("data", [{}])[0].get("rowData", [])
-    result = {"overdue": [], "today": [], "no_plan": []}
-    today = date.today()
+    return response.get("sheets", [{}])[0].get("data", [{}])[0].get("rowData", [])
+
+
+def _task_headers(rows: list[dict[str, Any]]) -> dict[int, str]:
+    if len(rows) < TASK_HEADER_ROW:
+        return {}
+    values = rows[TASK_HEADER_ROW - 1].get("values", [])
+    headers = {}
+    for col in range(TASK_START_COL, min(TASK_END_COL, len(values) - 1) + 1):
+        label = (values[col].get("formattedValue") or "").strip()
+        if label:
+            headers[col] = label
+    return headers
+
+
+def _iter_task_cells(rows: list[dict[str, Any]], headers: dict[int, str]) -> list[dict[str, Any]]:
     current_object: str | None = None
     current_contractor: str | None = None
+    items = []
 
     for index, row_data in enumerate(rows, start=1):
+        if index <= TASK_HEADER_ROW:
+            continue
         values = row_data.get("values", [])
         if not values:
             continue
@@ -198,46 +266,35 @@ def _get_digest_rows_sync() -> dict[str, list]:
             current_contractor = None
             continue
 
-        if not _is_product_row(values):
+        if not _has_task_dates(values, headers):
             if label:
                 current_contractor = label
             continue
 
-        next_step_cells = values[6:9]
-        gray_cells = [cell for cell in next_step_cells if _color_equals(_cell_color(cell), COLOR_GRAY)]
-        green_cells = [cell for cell in next_step_cells if _color_equals(_cell_color(cell), COLOR_GREEN)]
-        digest_context = {
-            "row": index,
-            "object_name": current_object,
-            "contractor_name": current_contractor,
-            "product_name": label,
-            "values": values,
-        }
-
-        if not gray_cells and not green_cells:
-            result["no_plan"].append(digest_context)
-            continue
-
-        for offset, cell in enumerate(next_step_cells, start=6):
-            formatted_value = cell.get("formattedValue")
+        for col, step_type in headers.items():
+            if col >= len(values):
+                continue
+            cell = values[col]
+            formatted_value = (cell.get("formattedValue") or "").strip()
             if not formatted_value:
                 continue
-            parsed_date = _parse_sheet_date(formatted_value)
-            if parsed_date is None:
+            if _parse_sheet_date(formatted_value) is None:
                 continue
 
-            item = {
-                **digest_context,
-                "col": offset,
+            items.append({
+                "row": index,
+                "col": col,
                 "date": formatted_value,
-                "step_type": STEP_LABEL_BY_COLUMN.get(offset),
-            }
-            if parsed_date < today and not _color_equals(_cell_color(cell), COLOR_GREEN):
-                result["overdue"].append(item)
-            elif parsed_date == today:
-                result["today"].append(item)
+                "step_type": step_type,
+                "object_name": current_object,
+                "contractor_name": current_contractor,
+                "product_name": label,
+                "status": _task_status(_cell_color(cell)),
+                "color": _cell_color(cell),
+                "values": values,
+            })
 
-    return result
+    return items
 
 
 def _write_cell(service: Any, row: int, col: int, value: str) -> None:
@@ -307,6 +364,22 @@ def _color_equals(actual: dict[str, float] | None, expected: dict[str, float]) -
     if actual is None:
         return False
     return all(abs(actual.get(key, 0) - expected[key]) <= COLOR_TOLERANCE for key in expected)
+
+
+def _is_done_color(actual: dict[str, float] | None) -> bool:
+    return _color_equals(actual, COLOR_GREEN) or _color_equals(actual, LEGACY_COLOR_GREEN)
+
+
+def _task_status(actual: dict[str, float] | None) -> str:
+    if _color_equals(actual, COLOR_GRAY):
+        return "В плане"
+    if _color_equals(actual, COLOR_PRIORITY):
+        return "Приоритет"
+    if _color_equals(actual, COLOR_IN_PROGRESS):
+        return "В работе"
+    if _is_done_color(actual):
+        return "Готово"
+    return "Без статуса"
 
 
 def _get_col_a_with_format(service: Any) -> list[tuple[int, str, bool]]:
@@ -397,6 +470,16 @@ def _build_product_desc(product_type: str, params: dict | None) -> str:
         return product_type
     parts = ", ".join(f"{k} {v}" for k, v in key_params.items())
     return f"{product_type} ({parts})"
+
+
+def _has_task_dates(values: list[dict[str, Any]], headers: dict[int, str]) -> bool:
+    for col in headers:
+        if col >= len(values):
+            continue
+        value = (values[col].get("formattedValue") or "").strip()
+        if _parse_sheet_date(value) is not None:
+            return True
+    return False
 
 
 def _is_product_row(values: list[dict[str, Any]]) -> bool:

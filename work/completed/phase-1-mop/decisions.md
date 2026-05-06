@@ -622,3 +622,22 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 - `C:\Users\user\AppData\Local\Python\pythoncore-3.14-64\python.exe -m pytest tests/test_sheets_colors.py tests/test_digest_handler.py -q` → 13 passed
 - `C:\Users\user\AppData\Local\Python\pythoncore-3.14-64\python.exe -m pytest tests/test_bootstrap.py -q` → 7 passed
 - `C:\Users\user\AppData\Local\Python\pythoncore-3.14-64\python.exe -m pytest tests/test_llm_mapping.py tests/test_intake_logic.py tests/test_sheets_colors.py tests/test_excel_service.py tests/test_yougile.py tests/test_digest_handler.py -q` → 63 passed
+
+### Runtime environment note (2026-05-06)
+- Windows App Execution Alias for Python was disabled after `python` was resolving to a broken WindowsApps stub.
+- User confirmed that PowerShell now returns the Python version for `python --version`; short `python` invocation is considered working again.
+
+## Digest live adjustment (2026-05-06)
+
+**Status:** Done locally, live bot restarted
+**Commit:** uncommitted
+**Agent:** user + main agent
+**Summary:** Reworked digest to match the real Google Sheets planning tab. The bot now reads task cells from columns `E:P`, treats each dated task cell as a digest item, removes the Telegram-side `Назначить` flow, sends morning `/digest` as overdue/today task chunks, and adds an evening 18:00 digest for tasks marked done today. Large digest output is split into compact blocks of 4 tasks; each task is numbered and has matching `Выполнено` / `Перенести` buttons with the same number.
+**Deviations:** `Назначить` is intentionally removed from Telegram. Missing task dates are assigned manually in Google Sheets to avoid long digest output and confusing inline keyboards.
+
+**Verification:**
+- Live Google Sheets read-only check -> new logic found `46` overdue tasks, `0` today tasks, `0` done-today tasks on the current sheet.
+- Live `/digest` first failed with Telegram `Bad Request: message is too long`; fixed by chunking digest messages.
+- `python -m pytest tests/test_digest_handler.py tests/test_sheets_colors.py -q` -> 16 passed
+- `python -m pytest tests/test_llm_mapping.py tests/test_intake_logic.py tests/test_sheets_colors.py tests/test_excel_service.py tests/test_yougile.py tests/test_digest_handler.py tests/test_bootstrap.py tests/test_locks_and_states.py -q` -> 75 passed before the final button-numbering tweak
+- Bot restarted after the final digest button grouping change; current live process was started from the updated code.

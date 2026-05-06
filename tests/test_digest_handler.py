@@ -72,28 +72,17 @@ async def test_reschedule_callback_persists_row_and_col():
 
 
 @pytest.mark.asyncio
-async def test_assign_callback_maps_step_to_sheet_column():
-    state = DummyState()
-    await digest.handle_assign_callback(state, 10)
-
-    result = await digest.handle_assign_step(state, "Монтаж")
-
-    assert result == {"col": digest.STEP_COLUMN_MAP["Монтаж"]}
-    assert state.data["col"] == digest.STEP_COLUMN_MAP["Монтаж"]
-
-
-@pytest.mark.asyncio
 async def test_send_morning_digest_empty(monkeypatch):
     bot = DummyBot()
 
     async def fake_rows():
-        return {"overdue": [], "today": [], "no_plan": []}
+        return {"overdue": [], "today": []}
 
     monkeypatch.setattr(digest.sheets, "get_digest_rows", fake_rows)
 
     await digest.send_morning_digest(bot)
 
-    assert bot.messages[0][1] == "Нет элементов для дайджеста"
+    assert bot.messages[0][1] == "Нет задач на сегодня и просроченных задач"
 
 
 def test_render_digest_text_uses_object_product_and_step():
@@ -109,12 +98,84 @@ def test_render_digest_text_uses_object_product_and_step():
                 }
             ],
             "today": [],
-            "no_plan": [],
         }
     )
 
     assert "строка 42" not in text
     assert "ЖК Скворечник — Балконные ограждения — Счет+Договор (02.05.2026)" in text
+
+
+def test_digest_keyboard_has_no_assign_button():
+    keyboard = digest._build_digest_keyboard(
+        {
+            "overdue": [{"row": 42, "col": 5}],
+            "today": [{"row": 43, "col": 8}],
+        }
+    )
+    button_texts = [button.text for row in keyboard.inline_keyboard for button in row]
+
+    assert "📅 Назначить" not in button_texts
+    assert button_texts == ["✅ Выполнено", "📅 Перенести", "✅ Выполнено", "📅 Перенести"]
+
+
+@pytest.mark.asyncio
+async def test_send_evening_digest_reports_done_today(monkeypatch):
+    bot = DummyBot()
+
+    async def fake_rows():
+        return [
+            {
+                "row": 42,
+                "object_name": "ЖК Скворечник",
+                "contractor_name": "Аксис",
+                "product_name": "Балконы / ограждения",
+                "step_type": "КП",
+                "date": "06.05.2026",
+                "status": "Готово",
+            }
+        ]
+
+    monkeypatch.setattr(digest.sheets, "get_done_today_rows", fake_rows)
+
+    await digest.send_evening_digest(bot)
+
+    assert bot.messages[0][1].startswith("📋 Сделано сегодня")
+    assert "ЖК Скворечник — Аксис — Балконы / ограждения — КП (06.05.2026), Готово" in bot.messages[0][1]
+
+
+@pytest.mark.asyncio
+async def test_send_morning_digest_splits_large_digest(monkeypatch):
+    bot = DummyBot()
+
+    async def fake_rows():
+        return {
+            "overdue": [
+                {
+                    "row": index,
+                    "col": 5,
+                    "object_name": f"Объект {index}",
+                    "contractor_name": "Контрагент",
+                    "product_name": "Длинное название продукта",
+                    "step_type": "Счет+Договор",
+                    "date": "01.05.2026",
+                    "status": "В плане",
+                }
+                for index in range(1, 26)
+            ],
+            "today": [],
+        }
+
+    monkeypatch.setattr(digest.sheets, "get_digest_rows", fake_rows)
+
+    await digest.send_morning_digest(bot)
+
+    assert bot.messages[0][1] == "📋 Задачи на сегодня\n\n🔴 Просрочено: 25\n🟡 Сегодня: 0"
+    assert len(bot.messages) == 8
+    assert "часть 1" in bot.messages[1][1]
+    assert "часть 7" in bot.messages[7][1]
+    assert len(bot.messages[1][2].inline_keyboard) == 4
+    assert bot.messages[1][2].inline_keyboard[0][0].text == "✅ 1. Выполнено"
+    assert bot.messages[1][2].inline_keyboard[0][1].text == "📅 1. Перенести"
 
 
 @pytest.mark.asyncio

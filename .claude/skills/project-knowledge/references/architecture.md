@@ -113,34 +113,47 @@ Important columns:
 - `A` — hierarchy text
 - `B` — delivery city
 - `C` — amount
-- `E` — KPI date
-- `G` — `Счет+Договор`
-- `H` — `Монтаж`
-- `I` — `Другое`
+- `E:P` — task/date columns:
+  - `КП`
+  - `Счет+Договор`
+  - `Запрос на сроки производства`
+  - `Запрос логистам на стоимость доставки`
+  - `Спецификация`
+  - `Оплата`
+  - `Чертеж от Александра`
+  - `Заказ на производство`
+  - `Заказ на закуп`
+  - `Контроль сроков производства`
+  - `Запрос логистам на доставку`
+  - `Отгрузка УПД`
 
 Colors:
-- white — completed KPI send
-- gray — planned next step
-- green — manager marked done
+- gray — planned
+- red — priority
+- yellow — in progress
+- green — done
+- white — KPI created by the bot, not an active digest task unless manually colored as a task status
 
 ---
 
 ## Digest model
 
-Digest is built from Sheets hierarchy and step columns.
+Digest is built from Sheets hierarchy and task columns `E:P`. A digest item is a specific task cell, not only a product row.
 
 Rendered item format:
 
-- `Объект — Продукт — Шаг (дата)`
+- `Объект — Контрагент — Продукт — Задача (дата), Статус`
 
 Delivery:
-- scheduled morning digest
-- manual admin command `/digest`
+- scheduled morning digest at 09:00: overdue tasks and tasks for today
+- manual admin command `/digest`: same as morning digest
+- scheduled evening digest at 18:00: tasks marked done today
 
 Actions:
 - `Выполнено`
 - `Перенести`
-- `Назначить`
+
+No-plan assignment is not handled in Telegram digest. Managers assign missing task dates manually in Google Sheets to keep digest output short.
 
 ---
 

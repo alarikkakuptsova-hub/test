@@ -61,11 +61,11 @@ def test_color_white():
 
 
 def test_color_gray():
-    assert sheets.COLOR_GRAY == {"red": 0.85, "green": 0.85, "blue": 0.85}
+    assert sheets.COLOR_GRAY == {"red": 0.6, "green": 0.6, "blue": 0.6}
 
 
 def test_color_green():
-    assert sheets.COLOR_GREEN == {"red": 0.56, "green": 0.93, "blue": 0.56}
+    assert sheets.COLOR_GREEN == {"red": 0.41568628, "green": 0.65882355, "blue": 0.30980393}
 
 
 def test_write_kp_date_creates_hierarchy_and_paints_column_e(monkeypatch):
@@ -130,7 +130,18 @@ def test_get_digest_rows_groups_rows(monkeypatch):
                 "data": [
                     {
                         "rowData": [
-                            {"values": []},
+                            *[{"values": []} for _ in range(6)],
+                            {
+                                "values": [
+                                    {"formattedValue": "СО\nКонтрагент\nПродукт"},
+                                    {},
+                                    {},
+                                    {},
+                                    {"formattedValue": "КП"},
+                                    {"formattedValue": "Счет+Договор"},
+                                    {"formattedValue": "Запрос на сроки производства"},
+                                ],
+                            },
                             {
                                 "values": [{"formattedValue": "ЖК Тест", "userEnteredFormat": {"textFormat": {"bold": True}}}],
                             },
@@ -140,7 +151,6 @@ def test_get_digest_rows_groups_rows(monkeypatch):
                             {
                                 "values": [
                                     {"formattedValue": "Балконы / ограждения"},
-                                    {},
                                     {},
                                     {},
                                     {},
@@ -155,7 +165,6 @@ def test_get_digest_rows_groups_rows(monkeypatch):
                                     {},
                                     {},
                                     {},
-                                    {},
                                     {"formattedValue": today_str, "userEnteredFormat": {"backgroundColor": sheets.COLOR_GRAY}},
                                 ],
                             },
@@ -165,7 +174,7 @@ def test_get_digest_rows_groups_rows(monkeypatch):
                                     {},
                                     {},
                                     {},
-                                    {"formattedValue": today_str},
+                                    {"formattedValue": today_str, "userEnteredFormat": {"backgroundColor": sheets.COLOR_GREEN}},
                                 ],
                             },
                         ]
@@ -180,7 +189,6 @@ def test_get_digest_rows_groups_rows(monkeypatch):
 
     assert len(result["overdue"]) == 1
     assert len(result["today"]) == 1
-    assert len(result["no_plan"]) == 1
     assert result["overdue"][0]["object_name"] == "ЖК Тест"
     assert result["overdue"][0]["product_name"] == "Балконы / ограждения"
     assert result["overdue"][0]["step_type"] == "Счет+Договор"
@@ -188,13 +196,24 @@ def test_get_digest_rows_groups_rows(monkeypatch):
 
 def test_get_digest_rows_accepts_google_rounded_gray(monkeypatch):
     today = datetime.now().date().strftime("%d.%m.%Y")
-    rounded_gray = {"red": 0.84705883, "green": 0.84705883, "blue": 0.84705883}
+    rounded_gray = {"red": 0.6, "green": 0.6, "blue": 0.6}
     response = {
         "sheets": [
             {
                 "data": [
                     {
                         "rowData": [
+                            *[{"values": []} for _ in range(6)],
+                            {
+                                "values": [
+                                    {"formattedValue": "СО\nКонтрагент\nПродукт"},
+                                    {},
+                                    {},
+                                    {},
+                                    {"formattedValue": "КП"},
+                                    {"formattedValue": "Счет+Договор"},
+                                ],
+                            },
                             {
                                 "values": [{"formattedValue": "ЖК Тест", "userEnteredFormat": {"textFormat": {"bold": True}}}],
                             },
@@ -204,7 +223,6 @@ def test_get_digest_rows_accepts_google_rounded_gray(monkeypatch):
                             {
                                 "values": [
                                     {"formattedValue": "Балконы / ограждения"},
-                                    {},
                                     {},
                                     {},
                                     {},
@@ -223,4 +241,53 @@ def test_get_digest_rows_accepts_google_rounded_gray(monkeypatch):
     result = sheets._get_digest_rows_sync()
 
     assert len(result["today"]) == 1
-    assert len(result["no_plan"]) == 0
+
+
+def test_get_done_today_rows_uses_green_cells(monkeypatch):
+    today = datetime.now().date().strftime("%d.%m.%Y")
+    response = {
+        "sheets": [
+            {
+                "data": [
+                    {
+                        "rowData": [
+                            *[{"values": []} for _ in range(6)],
+                            {
+                                "values": [
+                                    {"formattedValue": "СО\nКонтрагент\nПродукт"},
+                                    {},
+                                    {},
+                                    {},
+                                    {"formattedValue": "КП"},
+                                    {"formattedValue": "Счет+Договор"},
+                                ],
+                            },
+                            {
+                                "values": [{"formattedValue": "ЖК Тест", "userEnteredFormat": {"textFormat": {"bold": True}}}],
+                            },
+                            {
+                                "values": [{"formattedValue": "ООО Ромашка"}],
+                            },
+                            {
+                                "values": [
+                                    {"formattedValue": "Балконы / ограждения"},
+                                    {},
+                                    {},
+                                    {},
+                                    {},
+                                    {"formattedValue": today, "userEnteredFormat": {"backgroundColor": sheets.COLOR_GREEN}},
+                                ],
+                            },
+                        ]
+                    }
+                ]
+            }
+        ]
+    }
+    monkeypatch.setattr(sheets, "get_service", lambda: DummyService([], grid_response=response))
+
+    result = sheets._get_done_today_rows_sync()
+
+    assert len(result) == 1
+    assert result[0]["step_type"] == "Счет+Договор"
+    assert result[0]["status"] == "Готово"

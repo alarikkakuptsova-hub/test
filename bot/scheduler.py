@@ -19,6 +19,12 @@ def create_scheduler(bot) -> AsyncIOScheduler:
         id="morning_digest",
     )
     scheduler.add_job(
+        digest.send_evening_digest,
+        CronTrigger(day_of_week="mon-fri", hour=18, minute=0, timezone="Asia/Vladivostok"),
+        args=[bot],
+        id="evening_digest",
+    )
+    scheduler.add_job(
         send_daily_report,
         CronTrigger(day_of_week="mon-fri", hour=18, minute=0, timezone="Asia/Vladivostok"),
         args=[bot],
