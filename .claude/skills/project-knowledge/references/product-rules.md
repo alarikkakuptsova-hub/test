@@ -48,24 +48,26 @@ Source: `Правила рассчета для балконов.txt`
 2. If length is greater than `4000 mm`, this is not a balcony quote anymore:
    - route to `Незадымляемые переходы`
    - use the corresponding calculator
-3. Overall height below `1200 mm` is not allowed by GOST.
-4. Standard balcony height is usually `1250 mm`.
-5. Default color is `RAL 9005` (black).
-6. Before calculation, the manager must see the defaults and either keep or change them.
-7. Required balcony intake fields:
+3. Balcony height must stay within the GOST balcony range `1200-1250 mm`.
+4. If the requested height is outside the balcony range, the KPI must not call it balcony railing; use perimeter railing wording instead.
+5. Standard balcony height is usually `1250 mm`.
+6. Default material is black metal; managers usually do not say this explicitly.
+7. Default color is `RAL 9005` (black), but another color can be specified by the manager.
+8. Before calculation, the manager must see the defaults and either keep or change them.
+9. Required balcony intake fields:
    - object name
    - client name / company name
    - length
    - quantity
    - desired delivery date
    - delivery city
-8. Phone is optional for balcony intake.
-9. Balcony calculator input cells:
+10. Phone is optional for balcony intake.
+11. Balcony calculator input cells:
    - `Балконы!C4` -> length
    - `Балконы!C5` -> overall height
    - `Балконы!C10` -> color
    - `Балконы!C15` -> quantity
-10. Delivery city for balconies is written to:
+12. Delivery city for balconies is written to:
    - `Балконы!B1`
 
 ---
