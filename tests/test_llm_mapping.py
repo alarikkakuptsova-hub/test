@@ -30,7 +30,7 @@ def test_build_prompt_enforces_russian_param_keys_and_quantity_rule():
     assert "quantity не является размером в мм, см или м" in prompt
     assert "client_phone = телефон клиента как строка" in prompt
     assert "delivery_city = город поставки" in prompt
-    assert '"product_type":"Балконы / ограждения"' in prompt
+    assert f'"product_type":"{llm.PRODUCT_BALCONIES}"' in prompt
 
 
 def test_build_catalog_hint_lists_products_with_param_names():
@@ -73,16 +73,29 @@ def test_extract_phone_prefers_labeled_phone_over_numeric_markers():
     assert llm._extract_phone(text) == "+79991234567"
 
 
+def test_extract_quantity_accepts_product_units():
+    assert llm._extract_quantity("Нужно 10 изделий, длина 4500") == 10
+
+
 def test_extract_delivery_date_from_labeled_text():
     text = "Желаемая дата поставки: 20.05.2026"
 
     assert llm._extract_delivery_date(text) == "20.05.2026"
 
 
+def test_extract_delivery_date_from_bare_date():
+    assert llm._extract_delivery_date("20.05.2026") == "20.05.2026"
+
+
 def test_extract_delivery_city_from_labeled_text():
     text = "Город поставки: Хабаровск"
 
     assert llm._extract_delivery_city(text) == "Хабаровск"
+
+
+def test_extract_delivery_city_without_colon():
+    assert llm._extract_delivery_city("Город Иркутск") == "Иркутск"
+    assert llm._extract_delivery_city("Город поставки Иркутск") == "Иркутск"
 
 
 def test_pre_extract_from_text_returns_complete_structured_request():
@@ -166,6 +179,29 @@ async def test_extract_params_skips_ollama_for_incomplete_structured_request(mon
     assert result["missing"] == ["client_name", "object_name", "delivery_date", "delivery_city"]
 
 
+def test_normalize_length_to_mm_accepts_voice_units():
+    assert llm.normalize_length_to_mm("2м") == 2000
+    assert llm.normalize_length_to_mm("2,5 м") == 2500
+    assert llm.normalize_length_to_mm("4500 мм") == 4500
+    assert llm.normalize_length_to_mm("350 см") == 3500
+
+
+def test_balcony_short_aliases_route_to_balcony_product():
+    result = llm._pre_extract_from_text("Балкон. Длина: 3000.")
+
+    assert result["product_type"] == llm.PRODUCT_BALCONIES
+    assert result["params"] == {"длина": "3000"}
+
+
+def test_balcony_short_alias_over_threshold_can_be_routed_to_smoke_passages():
+    result = llm._pre_extract_from_text("Балконы. Длина: 4,5 м.")
+    length_mm = llm.normalize_length_to_mm(result["params"]["длина"])
+
+    assert result["product_type"] == llm.PRODUCT_BALCONIES
+    assert length_mm == 4500
+    assert llm.resolve_balcony_product_by_length(length_mm) == llm.PRODUCT_SMOKE_PASSAGES
+
+
 @pytest.mark.asyncio
 async def test_extract_params_mock(monkeypatch):
     monkeypatch.setattr(
@@ -177,7 +213,7 @@ async def test_extract_params_mock(monkeypatch):
     result = await llm.extract_params("test text")
 
     assert result == {
-        "product_type": "Балконы / ограждения",
+        "product_type": llm.PRODUCT_BALCONIES,
         "params": {"длина": "2000"},
         "missing": ["object_name", "quantity", "delivery_date", "delivery_city"],
         "client_name": "Иван",

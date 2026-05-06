@@ -61,6 +61,6 @@ async def test_generate_report_formats_sections():
     assert "👥 Всего заявок: 2" in result
     assert "✅ Выполнено: 1" in result
     assert "⚠️ Ошибки: 1" in result
-    assert "→ Балконы / ограждения: 1" in result
+    assert "→ Ограждения для застеклённых лоджий: 1" in result
     assert "→ Реечные фасады: 1" in result
     assert "⚠️ Сбои Excel: 1" in result

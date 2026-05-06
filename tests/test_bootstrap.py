@@ -92,7 +92,8 @@ async def test_start_handler_replies() -> None:
     assert result["status"] == "ok"
     text = message.answer.await_args.args[0]
     assert "Бот запущен. Можно отправлять заявку." in text
-    assert "Балконы / ограждения" in text
+    assert "Ограждения для застеклённых лоджий" in text
+    assert "Ограждения для незадымляемых переходов" in text
     assert "Короба кондиционеров" in text
 
 

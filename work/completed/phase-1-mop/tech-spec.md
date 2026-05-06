@@ -255,7 +255,7 @@ None
 - **Files to read:** `bot/locks.py`
 
 #### Task 4: LLM-сервис
-- **Description:** Создать `bot/services/llm.py`. Функция `extract_params(text, product_type) -> dict` отправляет запрос в Ollama, парсит JSON с полями `{product_type, params, missing, client_name, client_phone, object_name, quantity, delivery_date}`. Для перехода к расчёту обязательны `client_name`, `object_name`, `quantity`, `delivery_date` и продуктовые параметры; `client_phone` остаётся опциональным. PARAM_MAP — статический словарь всех 5 продуктов и их ячеек. Запускается под `stt_llm_lock`.
+- **Description:** Создать `bot/services/llm.py`. Функция `extract_params(text, product_type) -> dict` отправляет запрос в Ollama, парсит JSON с полями `{product_type, params, missing, client_name, client_phone, object_name, quantity, delivery_date, delivery_city}`. Для перехода к расчёту обязательны `client_name`, `object_name`, `quantity`, `delivery_date`, `delivery_city` и продуктовые параметры; `client_phone` остаётся опциональным. PARAM_MAP — статический словарь всех 5 продуктов и их ячеек. Запускается под `stt_llm_lock`.
 - **Skill:** code-writing
 - **Reviewers:** code-reviewer, test-reviewer
 - **Verify-smoke:** запустить `pytest tests/test_llm_mapping.py`
@@ -279,7 +279,7 @@ None
 - **Files to read:** `.claude/skills/project-knowledge/references/patterns.md`
 
 #### Task 7: YouGile-сервис
-- **Description:** Создать `bot/services/yougile.py`. Функции `create_card` и `create_manager_task` через aiohttp. COLUMN_MAP — статический словарь UUID колонок. MANAGER_BOARD_ID = `ec7be52f-4133-4e3a-9af0-ba8007afce85`.
+- **Description:** Создать `bot/services/yougile.py`. Функции `create_card` и `create_manager_task` через aiohttp. COLUMN_MAP — статический словарь UUID колонок; `Ограждения для незадымляемых переходов` размещаются в той же операционной колонке, что и балконные ограждения. КП и чертёж загружаются в карточку как файлы; во вкладку `Описание` добавляются только строки с названиями документов (`КП: <filename>`, `Чертёж: <filename>`), без raw URL, скрытых ссылок и HTML-ссылок. MANAGER_BOARD_ID = `ec7be52f-4133-4e3a-9af0-ba8007afce85`.
 - **Skill:** code-writing
 - **Reviewers:** code-reviewer, security-auditor
 - **Files to modify:** `bot/services/yougile.py`
@@ -303,7 +303,7 @@ None
 - **Files to read:** `bot/db.py`, `bot/states.py`, `bot/config.py`
 
 #### Task 10: Handler приёма заявки
-- **Description:** Создать `bot/handlers/intake.py`. Полный поток: голос/текст → STT → LLM → уточнения (FSM) по обязательным полям (`object_name`, `client_name/company_name`, `quantity`, `delivery_date`, продуктовые параметры) → поиск клиента (inline Да/Нет) → для балконов подтверждение дефолтов высоты/цвета → Excel → PDF → Sheets (белая ячейка) → YouGile → выбор даты (inline +3/+7/+14/своя) → Sheets (серая ячейка). `client_phone` не блокирует расчёт и собирается только по решению менеджера. Ошибки каждого шага: notify employee + admin + log failure + кнопка "🔄 Повторить". /cancel — фиксировать `cancelled_manual`. Pending-состояние для чертежа без текста.
+- **Description:** Создать `bot/handlers/intake.py`. Полный поток: голос/текст → STT → LLM → сгруппированные уточнения (FSM) по обязательным полям (`object_name`, `client_name/company_name`, `quantity`, `delivery_date`, `delivery_city`, продуктовые параметры) → поиск клиента (inline Да/Нет) → для балконов подтверждение дефолтов высоты/цвета → Excel → PDF → Sheets (белая ячейка) → YouGile → выбор даты (inline +3/+7/+14/своя) → Sheets (серая ячейка). `client_phone` не блокирует расчёт и собирается только по решению менеджера. Ошибки каждого шага: notify employee + admin + log failure + кнопка "🔄 Повторить". /cancel — фиксировать `cancelled_manual`. Pending-состояние для чертежа без текста.
 - **Skill:** code-writing
 - **Reviewers:** code-reviewer, test-reviewer
 - **Verify-smoke:** Ручная проверка через Telegram — отправить текстовую заявку, убедиться что PDF пришёл, строка в Sheets обновилась.
@@ -357,7 +357,7 @@ None
 ### Final Wave
 
 #### Task 17: Pre-deploy QA
-- **Description:** Acceptance testing: `pytest tests/` должен пройти. Ручная проверка всех AC из tech-spec: отправить голосовую заявку, текстовую заявку, заявку с чертежом, нестандартный запрос. Проверить PDF, Sheets, YouGile. Отдельно проверить, что без `object_name`, `client_name/company_name` и `delivery_date` бот не пускает заявку в расчёт. Проверить, что в PDF видны объект в строке `Коммерческое предложение` и пункт `11` с датой поставки. Проверить дайджест, /recover, /report. Проверить что неавторизованный пользователь получает "Нет доступа".
+- **Description:** Acceptance testing: `pytest tests/` должен пройти. Ручная проверка всех AC из tech-spec: отправить голосовую заявку, текстовую заявку, заявку с чертежом, нестандартный запрос. Проверить PDF, Sheets, YouGile. Отдельно проверить, что без `object_name`, `client_name/company_name`, `delivery_date` и `delivery_city` бот не пускает заявку в расчёт. Проверить, что в PDF видны объект в строке `Коммерческое предложение` и пункт `11` с датой поставки. Проверить, что YouGile-карточка содержит загруженные документы и что во вкладке `Описание` нет raw URL/HTML-ссылок. Проверить дайджест, /recover, /report. Проверить что неавторизованный пользователь получает "Нет доступа".
 - **Skill:** pre-deploy-qa
 - **Reviewers:** none
 

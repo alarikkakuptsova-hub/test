@@ -24,6 +24,7 @@ class DummyWorkbook:
     def __init__(self):
         self.sheets = {
             'Балконы': DummySheet(),
+            'ЧМ': DummySheet(),
             'КП': DummySheet(),
             'Потолки': DummySheet(),
             'Фасады': DummySheet(),
@@ -110,6 +111,27 @@ def test_fill_params_uses_balcony_cells():
     assert balcony['C15'].value == '5'
 
 
+def test_fill_params_uses_smoke_passage_cells():
+    workbook = DummyWorkbook()
+
+    excel._fill_params(
+        workbook,
+        excel.PRODUCT_SMOKE_PASSAGES,
+        {
+            'длина': '4500',
+            'высота_общая': '1250',
+            'цвет': '9005',
+            'количество': '2',
+        },
+    )
+
+    smoke = workbook.sheets['Балконы'].cells
+    assert smoke['C4'].value == '4500'
+    assert smoke['C5'].value == '1250'
+    assert smoke['C13'].value == '9005'
+    assert smoke['C17'].value == '2'
+
+
 def test_write_order_meta_populates_kp_sheet():
     workbook = DummyWorkbook()
 
@@ -133,6 +155,44 @@ def test_write_order_meta_populates_kp_sheet():
     assert kp['C9'].value == 'ООО Ромашка'
     assert kp['A70'].value == 11
     assert kp['B70'].value == 'Желаемая дата поставки на объект: 20.05.2026'
+
+
+def test_write_order_meta_places_delivery_date_after_terms_item_10():
+    workbook = DummyWorkbook()
+    kp = workbook.sheets['КП'].cells
+    kp['A63'] = DummyRange()
+    kp['B63'] = DummyRange()
+    kp['B64'] = DummyRange()
+    kp['B65'] = DummyRange()
+    kp['A63'].value = 10
+    kp['B63'].value = 'Хранение: предельный срок хранения продукции на сладе Исполнителя составляет'
+    kp['B64'].value = 'три рабочих дня с момента уведомления Исполнителем Заказчика о готовности Продукции.'
+    kp['B65'].value = 'С четвёртого рабочего дня хранение является платным, и составляет 1500 руб./день.'
+
+    excel._write_order_meta(
+        workbook,
+        excel.PRODUCT_BALCONIES,
+        {
+            'delivery_date': '20.05.2026',
+        },
+    )
+
+    assert kp['A66'].value == 11
+    assert kp['B66'].value == 'Желаемая дата поставки на объект: 20.05.2026'
+
+
+def test_write_order_meta_populates_smoke_passage_city():
+    workbook = DummyWorkbook()
+
+    excel._write_order_meta(
+        workbook,
+        excel.PRODUCT_SMOKE_PASSAGES,
+        {
+            'delivery_city': 'Владивосток',
+        },
+    )
+
+    assert workbook.sheets['Балконы'].cells['D1'].value == 'Владивосток'
 
 
 @pytest.mark.asyncio

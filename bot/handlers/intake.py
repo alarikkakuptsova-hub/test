@@ -36,6 +36,10 @@ CALCULATING_TEXT = "Рассчитываю, подождите..."
 STT_TOO_SHORT_TEXT = "Не расслышал, повторите или напишите текстом."
 STT_MIN_LENGTH = 10
 LLM_PROCESSING_TEXT = f"⏳ Обрабатываю Ваш запрос. На размышление потрачу до {llm.OLLAMA_TIMEOUT // 60} мин."
+BALCONY_ROUTING_NOTICE = (
+    "ℹ️ Длина больше 4000 мм, поэтому я заменил продукт на "
+    f"«{llm.PRODUCT_SMOKE_PASSAGES}» и использую соответствующий расчёт."
+)
 
 PARAM_QUESTION: dict[str, str] = {
     "object_name": "Для какого объекта расчёт? Укажите название ЖК или объекта.",
@@ -64,6 +68,9 @@ def _field_label(param_name: str) -> str:
         "delivery_city": "Город поставки",
         "quantity": "Количество",
         "длина": "Длина",
+        "высота_общая": "Высота общая",
+        "цвет": "Цвет",
+        "количество": "Количество",
     }
     return labels.get(param_name, param_name)
 
@@ -104,6 +111,10 @@ def _is_balcony_flow(data: dict[str, Any]) -> bool:
     return data.get("product_type") == llm.PRODUCT_BALCONIES
 
 
+def _is_railing_flow(data: dict[str, Any]) -> bool:
+    return data.get("product_type") in (llm.PRODUCT_BALCONIES, llm.PRODUCT_SMOKE_PASSAGES)
+
+
 def _apply_balcony_length_routing(data: dict[str, Any]) -> str:
     """If product is balcony and length > 4000mm, reroute to smoke passages product."""
     product_type = data.get("product_type")
@@ -116,6 +127,21 @@ def _apply_balcony_length_routing(data: dict[str, Any]) -> str:
     if length_mm is None:
         return product_type
     return llm.resolve_balcony_product_by_length(length_mm)
+
+
+def _missing_for_confirmation(data: dict[str, Any]) -> list[str]:
+    return llm._merge_missing_fields(
+        {
+            "product_type": data.get("product_type"),
+            "params": data.get("params") or {},
+            "missing": data.get("missing") or [],
+            "client_name": data.get("client_name"),
+            "object_name": data.get("object_name"),
+            "quantity": data.get("quantity"),
+            "delivery_date": data.get("delivery_date"),
+            "delivery_city": data.get("delivery_city"),
+        }
+    )
 
 
 def _build_defaults_keyboard() -> InlineKeyboardMarkup:
@@ -149,6 +175,70 @@ def _build_order_meta(data: dict[str, Any]) -> dict[str, Any]:
         "delivery_date": data.get("delivery_date"),
         "delivery_city": data.get("delivery_city"),
     }
+
+
+def _apply_contextual_missing_hints(
+    answer: str,
+    missing: list[str],
+    data: dict[str, Any],
+    params: dict[str, Any],
+) -> bool:
+    progress_made = False
+    stripped = answer.strip(" .,\n\t")
+
+    if "delivery_date" in missing and not data.get("delivery_date"):
+        delivery_date = llm._extract_delivery_date(answer)
+        if delivery_date:
+            data["delivery_date"] = delivery_date
+            progress_made = True
+
+    if "delivery_city" in missing and not data.get("delivery_city"):
+        delivery_city = llm._extract_delivery_city(answer)
+        if not delivery_city and _looks_like_city_only_answer(stripped, missing):
+            delivery_city = stripped
+        if delivery_city:
+            data["delivery_city"] = delivery_city
+            progress_made = True
+
+    if "client_name" in missing and not data.get("client_name"):
+        client_name = llm._extract_client_name(answer)
+        if client_name:
+            data["client_name"] = client_name
+            progress_made = True
+
+    if "object_name" in missing and not data.get("object_name"):
+        object_name = llm._extract_object_name(answer)
+        if object_name:
+            data["object_name"] = object_name
+            progress_made = True
+
+    if "quantity" in missing and not data.get("quantity"):
+        quantity = llm._extract_quantity(answer)
+        if quantity:
+            data["quantity"] = quantity
+            progress_made = True
+
+    product_type = data.get("product_type")
+    for item in missing:
+        if item in params or item not in llm.REQUIRED_PARAMS.get(product_type, []):
+            continue
+        extracted_value = (llm._extract_params_from_text(answer, product_type) or {}).get(item)
+        if extracted_value:
+            params[item] = extracted_value
+            progress_made = True
+
+    return progress_made
+
+
+def _looks_like_city_only_answer(answer: str, missing: list[str]) -> bool:
+    if not answer or "delivery_city" not in missing:
+        return False
+    lowered = answer.casefold()
+    if any(marker in lowered for marker in ("клиент", "заказчик", "объект", "жк", "дата", "поставка")):
+        return False
+    if any(ch.isdigit() for ch in answer):
+        return False
+    return len(answer.split()) <= 3
 
 
 def _render_completed_caption(result: dict[str, Any]) -> str:
@@ -216,7 +306,7 @@ async def _notify_admin(bot: Bot, text: str) -> None:
 
 def _build_excel_params(data: dict[str, Any]) -> dict[str, Any]:
     params = dict(data.get("params", {}))
-    if _is_balcony_flow(data):
+    if _is_railing_flow(data):
         params.setdefault("высота_общая", BALCONY_DEFAULT_HEIGHT)
         params.setdefault("цвет", BALCONY_DEFAULT_COLOR)
         if data.get("quantity") is not None:
@@ -226,7 +316,10 @@ def _build_excel_params(data: dict[str, Any]) -> dict[str, Any]:
 
 def _render_order_summary(data: dict[str, Any]) -> str:
     params = _build_excel_params(data)
-    lines = [
+    lines = []
+    if data.get("routing_notice"):
+        lines.extend([str(data["routing_notice"]), ""])
+    lines.extend([
         "Проверьте данные перед расчётом:",
         "",
         f"Продукт: {data.get('product_type')}",
@@ -236,7 +329,7 @@ def _render_order_summary(data: dict[str, Any]) -> str:
         f"Количество: {data.get('quantity')}",
         f"Желаемая дата поставки: {data.get('delivery_date')}",
         f"Город поставки: {data.get('delivery_city')}",
-    ]
+    ])
 
     if data.get("drawing_path"):
         lines.append("Чертёж: прикреплён")
@@ -274,7 +367,7 @@ async def _request_order_confirmation(state: FSMContext) -> dict[str, Any]:
     data = await state.get_data()
     routed_product = _apply_balcony_length_routing(data)
     if routed_product != data.get("product_type"):
-        await state.update_data(product_type=routed_product)
+        await state.update_data(product_type=routed_product, routing_notice=BALCONY_ROUTING_NOTICE)
         data = await state.get_data()
     # Normalize balcony length to mm in params
     if data.get("product_type") in (llm.PRODUCT_BALCONIES, llm.PRODUCT_SMOKE_PASSAGES):
@@ -286,6 +379,11 @@ async def _request_order_confirmation(state: FSMContext) -> dict[str, Any]:
                 params["длина"] = str(length_mm)
                 await state.update_data(params=params)
                 data = await state.get_data()
+    missing = _missing_for_confirmation(data)
+    if missing:
+        await state.update_data(missing=missing, state_updated_at=time.time())
+        await state.set_state(IntakeForm.waiting_params)
+        return {"status": "need_params", "missing": missing, "notice": data.get("routing_notice")}
     await state.set_state(IntakeForm.waiting_confirm)
     return {"status": "confirm_order", "summary": _render_order_summary(data)}
 
@@ -494,6 +592,9 @@ async def answer_missing_param(state: FSMContext, answer: str) -> dict[str, Any]
             params.update(extracted_params)
             progress_made = True
 
+        if _apply_contextual_missing_hints(answer, missing, data, params):
+            progress_made = True
+
         unresolved: list[str] = []
         for item in missing:
             if item in ("object_name", "client_name", "client_phone", "quantity", "delivery_date", "delivery_city"):
@@ -541,11 +642,12 @@ async def answer_missing_param(state: FSMContext, answer: str) -> dict[str, Any]
     elif param_name == "client_phone":
         extra["client_phone"] = answer
     elif param_name == "delivery_date":
-        if parse_date_str(answer) is None:
+        delivery_date = llm._extract_delivery_date(answer) or answer
+        if parse_date_str(delivery_date) is None:
             return {"status": "invalid_date", "param_name": param_name}
-        extra["delivery_date"] = answer
+        extra["delivery_date"] = delivery_date
     elif param_name == "delivery_city":
-        extra["delivery_city"] = answer
+        extra["delivery_city"] = llm._extract_delivery_city(answer) or answer
     else:
         params[param_name] = answer
 
@@ -617,7 +719,10 @@ async def _send_intake_response(message: Message, result: dict[str, Any]) -> Non
     elif status == "need_params":
         missing = result.get("missing", [])
         if missing:
-            await message.answer(_render_missing_prompt(missing))
+            text = _render_missing_prompt(missing)
+            if result.get("notice"):
+                text = f"{result['notice']}\n\n{text}"
+            await message.answer(text)
     elif status == "invalid_date":
         await message.answer("Неверный формат даты. Используйте ДД.ММ.ГГГГ.")
     elif status == "confirm_defaults":
@@ -674,7 +779,10 @@ async def _handle_waiting_param_input(message: Message, state: FSMContext, text:
         await message.answer("Неверный формат даты. Используйте ДД.ММ.ГГГГ.")
         return
     if result["status"] == "need_params" and result.get("missing"):
-        await message.answer(_render_missing_prompt(result["missing"]))
+        text = _render_missing_prompt(result["missing"])
+        if result.get("notice"):
+            text = f"{result['notice']}\n\n{text}"
+        await message.answer(text)
         return
 
     confirmation = await _request_order_confirmation(state)

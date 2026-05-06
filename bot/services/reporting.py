@@ -4,6 +4,12 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 
 from bot import db
+from bot.services.llm import PRODUCT_BALCONIES, PRODUCT_SMOKE_PASSAGES
+
+LEGACY_PRODUCT_NAMES = {
+    "Балконы / ограждения": PRODUCT_BALCONIES,
+    "Незадымляемые переходы": PRODUCT_SMOKE_PASSAGES,
+}
 
 
 def parse_relative_date(offset: str, base: date) -> date:
@@ -27,7 +33,7 @@ async def generate_report(date_from: date, date_to: date) -> str:
     cancelled_timeout = sum(1 for item in requests if item["status"] == "cancelled_timeout")
     errors = sum(1 for item in requests if item["status"] == "error")
 
-    product_counts = Counter(item["product_type"] or "Нестандартный запрос" for item in requests)
+    product_counts = Counter(_display_product_name(item["product_type"]) for item in requests)
     user_counts = Counter(str(item["user_id"]) for item in requests)
     failure_counts = Counter(item["error_type"] for item in failures if date_from <= _parse_iso_date(item["notified_at"]) <= date_to)
 
@@ -64,3 +70,9 @@ async def generate_report(date_from: date, date_to: date) -> str:
 
 def _parse_iso_date(value: str) -> date:
     return datetime.fromisoformat(value).date()
+
+
+def _display_product_name(product_type: str | None) -> str:
+    if not product_type:
+        return "Нестандартный запрос"
+    return LEGACY_PRODUCT_NAMES.get(product_type, product_type)

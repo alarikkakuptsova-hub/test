@@ -30,7 +30,7 @@ PRODUCT_REECHED_CEILINGS = "Реечные потолки"
 PRODUCT_BALCONIES = "Ограждения для застеклённых лоджий"
 BALCONY_LENGTH_THRESHOLD_MM = 4000
 PRODUCT_AC_BOXES = "Короба кондиционеров"
-PRODUCT_SMOKE_PASSAGES = "Незадымляемые переходы"
+PRODUCT_SMOKE_PASSAGES = "Ограждения для незадымляемых переходов"
 
 # Только эти два продукта имеют поле "материал" и только из этих материалов.
 ALLOWED_MATERIALS = frozenset({"черный металл", "оцинкованный металл"})
@@ -59,9 +59,10 @@ PARAM_MAP: dict[str, dict[str, tuple[str, str]]] = {
         "глубина": ("КП", "B7"),
     },
     PRODUCT_SMOKE_PASSAGES: {
-        "длина": ("КП", "B5"),
-        "ширина": ("КП", "B6"),
-        "тип": ("КП", "B7"),
+        "длина": ("Балконы", "C4"),
+        "высота_общая": ("Балконы", "C5"),
+        "цвет": ("Балконы", "C13"),
+        "количество": ("Балконы", "C17"),
     },
 }
 
@@ -70,7 +71,7 @@ REQUIRED_PARAMS: dict[str, list[str]] = {
     PRODUCT_REECHED_CEILINGS: ["длина", "ширина", "цвет"],
     PRODUCT_BALCONIES: ["длина"],
     PRODUCT_AC_BOXES: ["длина", "ширина", "глубина"],
-    PRODUCT_SMOKE_PASSAGES: ["длина", "ширина", "тип"],
+    PRODUCT_SMOKE_PASSAGES: ["длина"],
 }
 
 PRODUCT_ALIASES: dict[str, tuple[str, ...]] = {
@@ -81,12 +82,20 @@ PRODUCT_ALIASES: dict[str, tuple[str, ...]] = {
         "ограждения для застекленных лоджий",
         "балконы / ограждения",
         "балконные ограждения",
+        "балконное ограждение",
         "ограждения лоджий",
         "ограждения балконов",
+        "балконы",
+        "балкон",
         "ограждения",
     ),
     PRODUCT_AC_BOXES: ("короба кондиционеров", "короба для кондиционеров", "короба"),
-    PRODUCT_SMOKE_PASSAGES: ("незадымляемые переходы", "переходы"),
+    PRODUCT_SMOKE_PASSAGES: (
+        "ограждения для незадымляемых переходов",
+        "ограждения незадымляемых переходов",
+        "незадымляемые переходы",
+        "переходы",
+    ),
 }
 
 PARAM_KEY_ALIASES = {
@@ -118,11 +127,16 @@ _MONTH_NAMES: dict[str, int] = {
     "июля": 7, "августа": 8, "сентября": 9, "октября": 10, "ноября": 11, "декабря": 12,
 }
 
+DIMENSION_VALUE_PATTERN = (
+    r"(\d+(?:[,.]\d+)?\s*"
+    r"(?:мм|mm|см|cm|м|m|метр|метра|метров|сантиметр|сантиметра|сантиметров)?)"
+)
+
 PARAM_PATTERNS: dict[str, tuple[str, ...]] = {
-    "длина": (r"длина\s*[:=]?\s*(\d+)", r"\bдл\.?\s*(\d+)"),
-    "высота": (r"высота\s*[:=]?\s*(\d+)", r"\bвыс\.\s*(\d+)"),
-    "ширина": (r"ширина\s*[:=]?\s*(\d+)", r"\bшир\.\s*(\d+)"),
-    "глубина": (r"глубина\s*[:=]?\s*(\d+)"),
+    "длина": (rf"длина\s*[:=]?\s*{DIMENSION_VALUE_PATTERN}", rf"\bдл\.?\s*{DIMENSION_VALUE_PATTERN}"),
+    "высота": (rf"высота\s*[:=]?\s*{DIMENSION_VALUE_PATTERN}", rf"\bвыс\.\s*{DIMENSION_VALUE_PATTERN}"),
+    "ширина": (rf"ширина\s*[:=]?\s*{DIMENSION_VALUE_PATTERN}", rf"\bшир\.\s*{DIMENSION_VALUE_PATTERN}"),
+    "глубина": (rf"глубина\s*[:=]?\s*{DIMENSION_VALUE_PATTERN}",),
     "цвет": (r"цвет\s*[:=]?\s*([^.,;\n]+)",),
     "тип": (r"тип\s*[:=]?\s*([^.,;\n]+)",),
     "материал": (r"материал\s*[:=]?\s*([^.,;\n]+)",),
@@ -187,7 +201,7 @@ def _build_prompt(text: str, product_type: str | None) -> str:
         "Если есть шаблон 'Объект: ...', возьми значение после двоеточия как object_name.\n"
         "quantity = количество изделий, секций или единиц заказа. quantity не является размером в мм, см или м. "
         "Если в тексте есть 'длина 2000' или 'высота 1200', это размеры, а не quantity.\n"
-        "Если есть слова 'количество', 'штук', 'шт', 'секций', число рядом с ними обычно и есть quantity.\n"
+        "Если есть слова 'количество', 'штук', 'шт', 'изделий', 'изделия', 'изделие', 'секций', число рядом с ними обычно и есть quantity.\n"
         "delivery_date = желаемая дата поставки на объект в формате ДД.ММ.ГГГГ.\n"
         "Если есть шаблон 'Дата поставки: ...', 'Желаемая дата поставки: ...' или 'Срок поставки: ...', возьми дату как delivery_date.\n"
         "delivery_city = город поставки. Если есть шаблон 'Город: ...', 'Город поставки: ...' или 'г. ...', возьми город как delivery_city.\n"
@@ -210,7 +224,7 @@ def _build_prompt(text: str, product_type: str | None) -> str:
         "заказчик ООО Ромашка, телефон +79991234567, 5 штук, дата поставки 20.05.2026.'\n"
         "Ответ:\n"
         "{"
-        "\"product_type\":\"Балконы / ограждения\","
+        f"\"product_type\":\"{PRODUCT_BALCONIES}\","
         "\"params\":{\"длина\":\"2000\"},"
         "\"missing\":[],"
         "\"client_name\":\"ООО Ромашка\","
@@ -221,11 +235,11 @@ def _build_prompt(text: str, product_type: str | None) -> str:
         "\"delivery_city\":\"Хабаровск\""
         "}\n"
         "Пример 2:\n"
-        "Запрос: 'Тип продукта: Балконы / ограждения. Объект: ЖК Тест. Клиент: ООО Тест. "
+        f"Запрос: 'Тип продукта: {PRODUCT_BALCONIES}. Объект: ЖК Тест. Клиент: ООО Тест. "
         "Телефон: 79991234567. Количество: 5. Длина: 2000. Желаемая дата поставки: 25.05.2026. Город поставки: Владивосток.'\n"
         "Ответ:\n"
         "{"
-        "\"product_type\":\"Балконы / ограждения\","
+        f"\"product_type\":\"{PRODUCT_BALCONIES}\","
         "\"params\":{\"длина\":\"2000\"},"
         "\"missing\":[],"
         "\"client_name\":\"ООО Тест\","
@@ -421,7 +435,8 @@ def _resolve_product_type(source_text: str, current_product_type: Any) -> str | 
 
     for product_name, aliases in PRODUCT_ALIASES.items():
         for alias in aliases:
-            if alias in normalized_text:
+            normalized_current = _normalize_text(current_product_type) if isinstance(current_product_type, str) else ""
+            if alias in normalized_text or normalized_current == alias:
                 return product_name
     return current_product_type if isinstance(current_product_type, str) else None
 
@@ -476,7 +491,7 @@ def _extract_client_name(source_text: str) -> str | None:
 
 def _extract_labeled_value(source_text: str, labels: tuple[str, ...]) -> str | None:
     for label in labels:
-        match = re.search(rf"(?:^|[.;\n])\s*{label}\s*:\s*([^.;\n]+)", source_text, re.IGNORECASE)
+        match = re.search(rf"(?:^|[.;\n])\s*{label}\s*:?\s*([^.;\n]+)", source_text, re.IGNORECASE)
         if match:
             value = match.group(1).strip(" \"'")
             if value:
@@ -497,13 +512,21 @@ def _extract_object_name(source_text: str) -> str | None:
 
 def normalize_length_to_mm(value: str) -> int | None:
     """Convert length string to mm. Values < 100 treated as meters, >= 100 as mm."""
-    cleaned = value.strip().replace(",", ".").replace(" ", "")
+    cleaned = value.strip().casefold().replace(",", ".")
+    match = re.search(r"(\d+(?:\.\d+)?)\s*([a-zа-я]*)", cleaned)
+    if not match:
+        return None
     try:
-        num = float(cleaned)
+        num = float(match.group(1))
     except ValueError:
         return None
     if num <= 0:
         return None
+    unit = match.group(2)
+    if unit in {"м", "m", "метр", "метра", "метров"}:
+        return round(num * 1000)
+    if unit in {"см", "cm", "сантиметр", "сантиметра", "сантиметров"}:
+        return round(num * 10)
     if num < 100:
         return round(num * 1000)
     return round(num)
@@ -541,13 +564,21 @@ def _extract_quantity(source_text: str) -> int | None:
     if labeled:
         return int(labeled.group(1))
 
-    with_units = re.search(r"(\d+)\s*(?:штук|шт|секций|единиц)", source_text, re.IGNORECASE)
+    with_units = re.search(
+        r"(\d+)\s*(?:штук|шт|изделий|изделия|изделие|секций|единиц)",
+        source_text,
+        re.IGNORECASE,
+    )
     if with_units:
         return int(with_units.group(1))
     return None
 
 
 def _extract_delivery_date(source_text: str) -> str | None:
+    bare = re.search(r"\b(\d{2}\.\d{2}\.\d{4})\b", source_text)
+    if bare:
+        return bare.group(1)
+
     labeled = re.search(
         r"(?:дата\s+поставки|поставка|срок\s+поставки)\s*:\s*(\d{2}\.\d{2}\.\d{4})",
         source_text,
@@ -569,7 +600,16 @@ def _extract_delivery_date(source_text: str) -> str | None:
 def _extract_delivery_city(source_text: str) -> str | None:
     labeled = _extract_labeled_value(source_text, ("город поставки", "город"))
     if labeled:
-        return labeled.removeprefix("г.").strip()
+        value = re.sub(r"^(?:поставки|доставки)\s+", "", labeled, flags=re.IGNORECASE)
+        return value.removeprefix("г.").strip(" .,;")
+
+    inline_city = re.search(
+        r"(?:^|[.;\n])\s*(?:город(?:\s+поставки)?|г\.)\s+([A-Za-zА-Яа-яЁё\- ]+)",
+        source_text,
+        re.IGNORECASE,
+    )
+    if inline_city:
+        return inline_city.group(1).strip(" .,;")
 
     inline = re.search(r"\bг\.\s*([A-Za-zА-Яа-яЁё\- ]+)", source_text)
     if inline:

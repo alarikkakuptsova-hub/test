@@ -47,8 +47,7 @@ ORDER_META_LABELS: dict[str, str] = {
 }
 
 TITLE_CELL = ("КП", "A6")
-TERMS_DELIVERY_NUMBER_CELL = ("КП", "A70")
-TERMS_DELIVERY_TEXT_CELL = ("КП", "B70")
+TERMS_DELIVERY_FALLBACK_ROW = 70
 DELIVERY_CITY_CELLS: dict[str, tuple[str, str]] = {
     PRODUCT_BALCONIES: ("Балконы", "B1"),
     PRODUCT_SMOKE_PASSAGES: ("Балконы", "D1"),
@@ -204,10 +203,40 @@ def _write_title_and_delivery(workbook: Any, order_meta: dict[str, Any]) -> None
 
     delivery_date = order_meta.get("delivery_date")
     if delivery_date:
-        sheet.range(TERMS_DELIVERY_NUMBER_CELL[1]).value = 11
-        sheet.range(TERMS_DELIVERY_TEXT_CELL[1]).value = (
+        terms_row = _find_delivery_terms_row(sheet)
+        sheet.range(f"A{terms_row}").value = 11
+        sheet.range(f"B{terms_row}").value = (
             f"Желаемая дата поставки на объект: {delivery_date}"
         )
+
+
+def _find_delivery_terms_row(sheet: Any) -> int:
+    for row in range(1, 121):
+        number_value = sheet.range(f"A{row}").value
+        text_value = sheet.range(f"B{row}").value
+        if _is_terms_storage_row(number_value, text_value):
+            return _first_row_after_storage_block(sheet, row)
+    return TERMS_DELIVERY_FALLBACK_ROW
+
+
+def _is_terms_storage_row(number_value: Any, text_value: Any) -> bool:
+    try:
+        number = int(number_value)
+    except (TypeError, ValueError):
+        return False
+    return number == 10 and isinstance(text_value, str) and "Хранение:" in text_value
+
+
+def _first_row_after_storage_block(sheet: Any, storage_row: int) -> int:
+    row = storage_row + 1
+    for _ in range(8):
+        number_value = sheet.range(f"A{row}").value
+        text_value = sheet.range(f"B{row}").value
+        if number_value in (None, "") and text_value not in (None, ""):
+            row += 1
+            continue
+        return row
+    return row
 
 
 def _insert_drawing(workbook: Any, drawing_path: str) -> None:

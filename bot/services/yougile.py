@@ -24,20 +24,24 @@ COLUMN_MAP = {
     PRODUCT_REECHED_CEILINGS: "8dff1230-29d0-4c15-84af-5ae2059419e8",
     PRODUCT_BALCONIES: "86808840-3106-4634-a46b-97d3ca168940",
     PRODUCT_AC_BOXES: "9cb0136b-aba1-4d4a-910c-4e9ab8ef0578",
-    PRODUCT_SMOKE_PASSAGES: "e9190aa0-096d-4a07-8280-fc918168209c",
+    PRODUCT_SMOKE_PASSAGES: "86808840-3106-4634-a46b-97d3ca168940",
 }
 MANAGER_BOARD_ID = "ec7be52f-4133-4e3a-9af0-ba8007afce85"
 MANAGER_COLUMN_ID = "34c221f0-7f56-46e8-a354-b911b6a4b202"  # Планирование задач
 CALCULATORS_COLUMN_ID = "04bf7880-997f-4c42-819e-92c9bb7824ab"
 YOUGILE_BASE_URL = "https://ru.yougile.com/api-v2"
 YOUGILE_WEB_BASE_URL = "https://ru.yougile.com"
+LEGACY_BALCONY_PRODUCT = "Балконы / ограждения"
 
 CALCULATOR_CARD_TITLES = {
-    PRODUCT_BALCONIES: "Калькуляция_балконные_ограждения_для застекленных лоджий",
-    PRODUCT_SMOKE_PASSAGES: "Ограждения незадымляемых переходов КП + Спецка",
-    PRODUCT_AC_BOXES: "Короба кондиционеров + КП автомат",
-    PRODUCT_REECHED_FACADES: "Реечный фасад и профнастил +КП (для клиентов и менеджеров)",
-    PRODUCT_REECHED_CEILINGS: "Реечный потолок Т-профиль +КП (для клиентов и менеджеров)",
+    PRODUCT_BALCONIES: (
+        "Калькуляция_балконные_ограждения_для застекленных лоджий",
+        "Балконные ограждения (застекленные лоджии)",
+    ),
+    PRODUCT_SMOKE_PASSAGES: ("Ограждения незадымляемых переходов КП + Спецка",),
+    PRODUCT_AC_BOXES: ("Короба кондиционеров + КП автомат",),
+    PRODUCT_REECHED_FACADES: ("Реечный фасад и профнастил +КП (для клиентов и менеджеров)",),
+    PRODUCT_REECHED_CEILINGS: ("Реечный потолок Т-профиль +КП (для клиентов и менеджеров)",),
 }
 
 _session: aiohttp.ClientSession | None = None
@@ -56,6 +60,7 @@ def _get_session() -> aiohttp.ClientSession:
 
 
 async def create_card(product_type: str, contact_name: str, object_name: str, params: dict) -> str:
+    product_type = _canonical_product_type(product_type)
     column_id = COLUMN_MAP.get(product_type)
     if column_id is None:
         raise ValueError(f"Unknown product: {product_type}")
@@ -87,6 +92,7 @@ async def create_manager_task(contact_name: str, product_type: str) -> str:
 
 async def sync_calculator_file(local_path: str | Path, product_type: str) -> dict[str, Any]:
     local_file = Path(local_path)
+    product_type = _canonical_product_type(product_type)
     task = await _find_calculator_task(product_type)
     remote_file = _select_calculator_file(task, local_file.name)
     if remote_file is None:
@@ -138,12 +144,12 @@ async def _attach_file_to_task(task_id: str, file_path: str, label: str, descrip
     full_url = str(upload["fullUrl"])
     await _post_chat_message(
         task_id,
-        text=f"{label}: {full_url}",
+        text=f"{label}: {file.name}",
         text_html=f'<p>{label}: <a href="{full_url}">{file.name}</a></p>',
         label=label,
     )
     try:
-        await _append_description_link(task_id, f"{description_prefix}: {full_url}")
+        await _append_description_link(task_id, _build_description_file_note(description_prefix, file.name))
     except Exception:
         logger.exception("Failed to append %s link to YouGile task description", label)
     return full_url
@@ -190,22 +196,32 @@ async def _append_description_link(task_id: str, line: str) -> None:
         await response.json()
 
 
+def _build_description_file_note(label: str, filename: str) -> str:
+    return f"{label}: {filename}"
+
+
 def _build_description(contact_name: str, product_type: str, params: dict) -> str:
     lines = [f"Контакт: {contact_name}", f"Продукт: {product_type}", ""]
     lines.extend(f"- {key}: {value}" for key, value in params.items())
     return "\n".join(lines)
 
 
+def _canonical_product_type(product_type: str) -> str:
+    if product_type == LEGACY_BALCONY_PRODUCT:
+        return PRODUCT_BALCONIES
+    return product_type
+
+
 async def _find_calculator_task(product_type: str) -> dict[str, Any]:
-    title = CALCULATOR_CARD_TITLES.get(product_type)
-    if title is None:
+    titles = CALCULATOR_CARD_TITLES.get(product_type)
+    if titles is None:
         raise ValueError(f"Unknown calculator product: {product_type}")
 
     tasks = await _list_tasks(CALCULATORS_COLUMN_ID)
     for task in tasks:
-        if str(task.get("title") or "").strip() == title:
+        if str(task.get("title") or "").strip() in titles:
             return task
-    raise FileNotFoundError(f"YouGile calculator task not found: {title}")
+    raise FileNotFoundError(f"YouGile calculator task not found: {', '.join(titles)}")
 
 
 async def _list_tasks(column_id: str) -> list[dict[str, Any]]:

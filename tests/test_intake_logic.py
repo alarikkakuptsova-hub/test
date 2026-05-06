@@ -187,6 +187,59 @@ async def test_request_order_confirmation_sets_waiting_confirm():
 
 
 @pytest.mark.asyncio
+async def test_balcony_length_routing_requires_smoke_passage_params():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        params={'длина': '4.5 м'},
+        missing=[],
+        client_name='ООО Ромашка',
+        client_phone=None,
+        object_name='ЖК Тест',
+        quantity=2,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+    )
+
+    result = await intake._request_order_confirmation(state)
+    data = await state.get_data()
+
+    assert result['status'] == 'confirm_order'
+    assert data['product_type'] == intake.llm.PRODUCT_SMOKE_PASSAGES
+    assert data['params']['длина'] == '4500'
+    assert intake.llm.PRODUCT_SMOKE_PASSAGES in result['summary']
+    assert 'больше 4000 мм' in result['summary']
+    assert state.state == IntakeForm.waiting_confirm
+
+
+@pytest.mark.asyncio
+async def test_balcony_length_routing_preserves_decimal_meters_from_text(monkeypatch):
+    state = DummyState()
+    text = (
+        'Ограждения для застеклённых лоджий. Объект: ЖК Тест. Клиент: ООО Тест. '
+        'Количество: 2. Длина: 4,5 м. Желаемая дата поставки: 20.05.2026. '
+        'Город поставки: Владивосток.'
+    )
+    monkeypatch.setattr(
+        intake.llm,
+        '_call_ollama',
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('Ollama should not be called')),
+    )
+
+    result = await intake.start_intake_flow(1, text, state)
+    data = await state.get_data()
+
+    assert result['status'] == 'confirm_order'
+    assert data['product_type'] == intake.llm.PRODUCT_SMOKE_PASSAGES
+    assert data['params']['длина'] == '4500'
+    assert 'Длина больше 4000 мм' in result['summary']
+    assert f'Продукт: {intake.llm.PRODUCT_SMOKE_PASSAGES}' in result['summary']
+    assert '- Высота общая: 1250' in result['summary']
+    assert '- Цвет: 9005' in result['summary']
+    assert '- Количество: 2' in result['summary']
+
+
+@pytest.mark.asyncio
 async def test_answer_missing_param_stores_top_level_fields():
     state = DummyState()
     await state.update_data(missing=['client_phone', 'delivery_date'], params={}, retry_counts={})
@@ -224,6 +277,42 @@ async def test_answer_missing_param_accepts_grouped_reply():
     assert data['client_name'] == 'ООО Ромашка'
     assert data['delivery_date'] == '20.05.2026'
     assert data['delivery_city'] == 'Хабаровск'
+
+
+@pytest.mark.asyncio
+async def test_answer_missing_param_accepts_contextual_city_reply():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        missing=['delivery_date', 'delivery_city'],
+        params={'длина': '2000'},
+        retry_counts={},
+    )
+
+    result = await intake.answer_missing_param(state, 'Город Иркутск')
+
+    assert result['status'] == 'need_params'
+    data = await state.get_data()
+    assert data['delivery_city'] == 'Иркутск'
+    assert data['missing'] == ['delivery_date']
+
+
+@pytest.mark.asyncio
+async def test_answer_missing_param_accepts_contextual_date_reply():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        missing=['delivery_date', 'delivery_city'],
+        params={'длина': '2000'},
+        retry_counts={},
+    )
+
+    result = await intake.answer_missing_param(state, '20.05.2026')
+
+    assert result['status'] == 'need_params'
+    data = await state.get_data()
+    assert data['delivery_date'] == '20.05.2026'
+    assert data['missing'] == ['delivery_city']
 
 
 def test_render_order_summary_includes_common_fields_and_params():

@@ -544,7 +544,7 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 
 ### Follow-up changes made after live validation
 - Balcony flow now enforces and/or documents the following behavior:
-  - request must not proceed without `object_name`, `client_name/company_name`, `quantity`, and `delivery_date`
+  - request must not proceed without `object_name`, `client_name/company_name`, `quantity`, `delivery_date`, and `delivery_city`
   - `client_phone` is optional
   - balcony defaults are surfaced to the manager before calculation:
     - height `1250 мм`
@@ -572,7 +572,7 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 ### Final live verification
 - Incomplete balcony request no longer stalls and no longer asks fields one by one:
   - user confirmed that the bot responded correctly
-  - missing `object_name`, `client_name/company_name`, and `delivery_date` are now requested in one grouped follow-up
+  - missing `object_name`, `client_name/company_name`, `delivery_date`, and `delivery_city` are now requested in one grouped follow-up
   - the same follow-up path now accepts both text and voice replies
 - Full balcony flow passed again after the grouped follow-up and YouGile PDF-posting updates:
   - latest completed requests in SQLite: `request_id=26`, `request_id=27`
@@ -641,3 +641,59 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 - `python -m pytest tests/test_digest_handler.py tests/test_sheets_colors.py -q` -> 16 passed
 - `python -m pytest tests/test_llm_mapping.py tests/test_intake_logic.py tests/test_sheets_colors.py tests/test_excel_service.py tests/test_yougile.py tests/test_digest_handler.py tests/test_bootstrap.py tests/test_locks_and_states.py -q` -> 75 passed before the final button-numbering tweak
 - Bot restarted after the final digest button grouping change; current live process was started from the updated code.
+
+## Smoke passage calculator correction (2026-05-06)
+
+**Status:** Done locally, live bot restarted
+**Commit:** uncommitted
+**Agent:** user + main agent
+**Summary:** Rechecked the current `Калькуляция_Незадымляемых  переходов +ЧМ+_КП_новое 2026 СТАНДАРТ.xlsx` workbook. The live КП and specification pull order data from sheet `Балконы`, while sheet `ЧМ` is treated as an artifact for the current flow. Updated the smoke-passage product mapping to write length, default height, color, and quantity to `Балконы!C4`, `Балконы!C5`, `Балконы!C13`, and `Балконы!C17`. Removed the previous total-meter fill behavior from the active flow, so `10 изделий` remains quantity `10` instead of becoming total meters. Delivery city for this calculator is written to `Балконы!D1`. The quick parser now recognizes `10 изделий` as quantity without relying on the LLM.
+
+**Verification:**
+- Inspected the current smoke-passage workbook: `КП!C23:C37` references `Балконы`, and `СПЕЦИФИКАЦИЯ` references КП values.
+- `python -m pytest tests -q` -> 111 passed, 1 pytest cache warning only.
+- Bot restarted after the calculator correction; current live process was started from the updated code.
+
+## Delivery terms, free-form intake, and smoke passage routing (2026-05-06)
+
+**Status:** Done locally, live bot restart pending
+**Commit:** uncommitted
+**Agent:** user + main agent
+**Summary:** Added a cross-product Excel rule for desired delivery date: item `11` must be written directly after the item `10` storage block in КП, not to a fixed far-down row. Strengthened missing-field parsing so free-form replies such as `Город Иркутск`, `Город поставки Иркутск`, and bare `20.05.2026` are accepted during grouped clarification instead of requiring the exact example format. Updated YouGile routing so `Ограждения для незадымляемых переходов` goes to the same operational column/card area as balconies, while Google Sheets keeps the actual product name as `Ограждения для незадымляемых переходов`.
+
+**Verification:**
+- `python -m pytest tests/test_llm_mapping.py tests/test_intake_logic.py tests/test_excel_service.py tests/test_yougile.py tests/test_sheets_colors.py -q` -> 73 passed
+- `python -m pytest tests -q` -> 118 passed, 1 pytest cache warning only.
+
+## YouGile description document links (2026-05-06)
+
+**Status:** Done locally, live bot restart pending
+**Commit:** uncommitted
+**Agent:** user + main agent
+**Rule:** For every product, all generated documents that are uploaded to a YouGile card must be referenced in the card `Описание` tab by readable document names only. Do not save raw URLs or hidden/clickable links in the description; the files are already stored in YouGile.
+
+**Summary:** Updated the shared YouGile attachment path used by all products. КП and drawing uploads now append plain description entries such as `КП: <filename>` and `Чертёж: <filename>`, without raw `https://yougile.com/...` URLs and without HTML links. The chat/log message text also uses the file name instead of the raw URL.
+
+**Verification:**
+- `python -m pytest tests/test_yougile.py -q` -> 11 passed
+- `python -m pytest tests -q` -> 118 passed, 1 pytest cache warning only.
+
+## Common Required Fields For All Products (2026-05-07)
+
+**Status:** Documented
+**Commit:** uncommitted
+**Agent:** user + main agent
+**Rule:** For every supported product, the bot must collect these common business fields before calculation: object name, client name/company name, desired delivery date, and delivery city. Quantity and product-specific calculator parameters are still required in addition to these common fields. Client phone remains optional.
+
+**Documentation:**
+- Updated `.claude/skills/project-knowledge/references/product-rules.md` under `Common Rules For All Products`.
+
+## Live Test: Glazed Loggia Under 4000 mm (2026-05-07)
+
+**Status:** PASS
+**Commit:** uncommitted
+**Agent:** user + main agent
+
+**Summary:** User verified in Telegram that a balcony/glazed-loggia request with length under `4000 mm` stays on `Ограждения для застеклённых лоджий` and calculates correctly. This confirms the split rule: length `4000 mm` or less keeps the glazed-loggia calculator; length greater than `4000 mm` switches to `Ограждения для незадымляемых переходов` with a user-facing warning.
+
+**Documentation:** Updated `docs/request-flow.md`, `work/completed/phase-1-mop/user-spec.md`, `work/completed/phase-1-mop/tech-spec.md`, and product knowledge with the final rules for common required fields, grouped clarification, YouGile description entries without links, and smoke-passage routing.

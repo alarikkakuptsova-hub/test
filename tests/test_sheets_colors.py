@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 
 from bot.services import sheets
+from bot.services.llm import PRODUCT_SMOKE_PASSAGES
 
 
 class DummyExecutable:
@@ -66,6 +67,12 @@ def test_color_gray():
 
 def test_color_green():
     assert sheets.COLOR_GREEN == {"red": 0.41568628, "green": 0.65882355, "blue": 0.30980393}
+
+
+def test_build_product_desc_keeps_smoke_passage_name_for_google_sheets():
+    desc = sheets._build_product_desc(PRODUCT_SMOKE_PASSAGES, {"длина": "4500", "количество": "10"})
+
+    assert desc.startswith(PRODUCT_SMOKE_PASSAGES)
 
 
 def test_write_kp_date_creates_hierarchy_and_paints_column_e(monkeypatch):

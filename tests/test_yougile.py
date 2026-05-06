@@ -96,8 +96,24 @@ async def test_create_card_uses_product_column_map(monkeypatch):
     )
 
     assert task_id == "task-123"
-    assert session.calls[0][1]["json"]["columnId"] == yougile.COLUMN_MAP["Балконы / ограждения"]
-    assert session.calls[0][1]["json"]["title"] == "ЖК Тест — Балконы / ограждения"
+    assert session.calls[0][1]["json"]["columnId"] == yougile.COLUMN_MAP[yougile.PRODUCT_BALCONIES]
+    assert session.calls[0][1]["json"]["title"] == f"ЖК Тест — {yougile.PRODUCT_BALCONIES}"
+
+
+@pytest.mark.asyncio
+async def test_create_smoke_passage_card_uses_balcony_column(monkeypatch):
+    session = FakeSession()
+    monkeypatch.setattr(yougile, "_get_session", lambda: session)
+
+    await yougile.create_card(
+        yougile.PRODUCT_SMOKE_PASSAGES,
+        "ООО Ромашка",
+        "ЖК Тест",
+        {"длина": "4500"},
+    )
+
+    assert session.calls[0][1]["json"]["columnId"] == yougile.COLUMN_MAP[yougile.PRODUCT_BALCONIES]
+    assert session.calls[0][1]["json"]["title"] == f"ЖК Тест — {yougile.PRODUCT_SMOKE_PASSAGES}"
 
 
 @pytest.mark.asyncio
@@ -126,10 +142,13 @@ async def test_attach_offer_pdf_uploads_file_and_posts_chat_message(monkeypatch)
         assert session.calls[0][0].endswith("/upload-file")
         assert "/chats/task-123/messages" in session.calls[1][0]
         assert session.calls[1][1]["json"]["label"] == "КП"
+        assert session.calls[1][1]["json"]["text"] == "КП: test-yougile-offer.pdf"
         assert "test-yougile-offer.pdf" in session.calls[1][1]["json"]["textHtml"]
         assert session.calls[2][0].endswith("/tasks/task-123")
         assert session.calls[3][0].endswith("/tasks/task-123")
-        assert "КП: https://yougile.com/user-data/test/request.pdf" in session.calls[3][1]["json"]["description"]
+        assert "КП: test-yougile-offer.pdf" in session.calls[3][1]["json"]["description"]
+        assert "КП: https://yougile.com/user-data/test/request.pdf" not in session.calls[3][1]["json"]["description"]
+        assert "href=" not in session.calls[3][1]["json"]["description"]
     finally:
         if pdf_path.exists():
             pdf_path.unlink()
@@ -148,8 +167,11 @@ async def test_attach_drawing_uploads_file_and_posts_chat_message(monkeypatch):
 
         assert full_url == "https://yougile.com/user-data/test/request.pdf"
         assert session.calls[1][1]["json"]["label"] == "Чертёж"
+        assert session.calls[1][1]["json"]["text"] == "Чертёж: test-drawing.png"
         assert "test-drawing.png" in session.calls[1][1]["json"]["textHtml"]
-        assert "Чертёж: https://yougile.com/user-data/test/request.pdf" in session.calls[3][1]["json"]["description"]
+        assert "Чертёж: test-drawing.png" in session.calls[3][1]["json"]["description"]
+        assert "Чертёж: https://yougile.com/user-data/test/request.pdf" not in session.calls[3][1]["json"]["description"]
+        assert "href=" not in session.calls[3][1]["json"]["description"]
     finally:
         if drawing_path.exists():
             drawing_path.unlink()
