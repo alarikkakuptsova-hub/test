@@ -50,6 +50,8 @@ htmlcov/
 tmp/
 temp/
 *.tmp
+.claude/*.lock
+pytest-cache-files-*/
 
 # Runtime data (DB, audio, artifacts)
 data/
@@ -57,6 +59,13 @@ tests_artifacts/
 *.ogg
 *.wav
 *.mp3
+calculators/
 
 # Credentials folder (contains service account JSON)
 credentials/
+
+# Local imported/archived workspaces
+TG BOT/
+molyanov-ai-dev/
+old/
+plan mop/
