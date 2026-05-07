@@ -96,21 +96,23 @@ async def test_start_handler_replies() -> None:
     assert "Ограждения для застеклённых лоджий" in text
     assert "Ограждения для незадымляемых переходов" in text
     assert "Короба кондиционеров" in text
-    assert "/getaccess — запросить доступ" in text
+    assert "Команды:" not in text
+    assert "/getaccess" not in text
+    assert "/dryrun" not in text
 
 
 @pytest.mark.asyncio
-async def test_start_handler_lists_admin_commands() -> None:
+async def test_start_handler_keeps_admin_message_short() -> None:
     message = FakeMessage(config.ADMIN_TELEGRAM_ID)
 
     result = await main_module.handle_start(message)
 
     assert result["status"] == "ok"
     text = message.answer.await_args.args[0]
-    assert "/dryrun — проверить заявку без Excel, Sheets и YouGile" in text
-    assert "/errors — ошибки за последние 24 часа по категориям" in text
-    assert "/resume — продолжить незавершённую заявку" in text
-    assert "/adduser — добавить пользователя вручную" in text
+    assert "Поддерживаемые продукты:" in text
+    assert "Команды:" not in text
+    assert "/dryrun" not in text
+    assert "/adduser" not in text
 
 
 @pytest.mark.asyncio

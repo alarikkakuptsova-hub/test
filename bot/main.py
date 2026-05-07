@@ -42,8 +42,6 @@ def _build_start_router() -> Router:
 
 
 async def handle_start(message) -> dict[str, str]:
-    user = getattr(message, "from_user", None)
-    is_admin = user is not None and int(user.id) == config.ADMIN_TELEGRAM_ID
     lines = [
         "Бот запущен. Можно отправлять заявку.",
         "",
@@ -53,26 +51,7 @@ async def handle_start(message) -> dict[str, str]:
         "• Реечные потолки",
         "• Реечные фасады",
         "• Короба кондиционеров",
-        "",
-        "Команды:",
-        "/start — начать работу",
-        "/cancel — отменить текущую заявку",
     ]
-    if is_admin:
-        lines.extend([
-            "/dryrun — проверить заявку без Excel, Sheets и YouGile",
-            "/resume — продолжить незавершённую заявку",
-            "/errors — ошибки за последние 24 часа по категориям",
-            "/stats — сводка КП за период",
-            "/digest — показать дайджест задач",
-            "/report — отчёт по задачам за период",
-            "/listusers — список пользователей",
-            "/adduser — добавить пользователя вручную",
-            "/removeuser — удалить пользователя",
-            "/recover — уведомить пользователей о восстановлении после сбоев",
-        ])
-    else:
-        lines.append("/getaccess — запросить доступ")
     text = "\n".join(lines)
     await message.answer(text)
     return {"status": "ok", "text": text}
