@@ -124,7 +124,7 @@ PRODUCTS: tuple[ProductConfig, ...] = (
         },
         delivery_city_cell=("Потолки", "C2"),
         yougile_column="8dff1230-29d0-4c15-84af-5ae2059419e8",
-        calculator_file="КАЛЬКУЛЯТОР потолки с рейкой Т-профиль РОЗНИЦА + КП АВтомат для клиентов тираж V5 Редактируемый.xlsx",
+        calculator_file="КАЛЬКУЛЯТОР потолки с рейкой Т-профиль РОЗНИЦА + КП АВтомат для клиентов тираж V6 Редактируемый.xlsx",
         calculator_titles=("Реечный потолок Т-профиль +КП (для клиентов и менеджеров)",),
         critical_fields=frozenset({"delivery_date", "client_name"}),
     ),

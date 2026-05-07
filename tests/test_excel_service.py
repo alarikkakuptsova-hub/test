@@ -2,6 +2,7 @@
 from pathlib import Path
 
 import pytest
+import subprocess
 
 from bot.services import excel
 
@@ -160,6 +161,17 @@ def test_check_excel_available_reports_com_failure(monkeypatch):
     assert result.available is False
     assert result.error_type == "excel_com_unavailable"
     assert "COM down" in str(result.message)
+
+
+def test_excel_com_preflight_timeout_is_categorized(monkeypatch):
+    def timeout_run(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], timeout=15)
+
+    monkeypatch.setattr(excel.subprocess, "run", timeout_run)
+
+    result = excel._excel_com_error_in_subprocess()
+
+    assert "timed out" in str(result)
 
 
 def test_fill_params_uses_balcony_cells():

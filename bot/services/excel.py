@@ -2,6 +2,7 @@
 
 import asyncio
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from functools import partial
@@ -43,6 +44,7 @@ ORDER_META_LABELS: dict[str, str] = {
 
 TITLE_CELL = ("КП", "A6")
 TERMS_DELIVERY_FALLBACK_ROW = 70
+EXCEL_COM_PREFLIGHT_TIMEOUT_SECONDS = 15
 @dataclass(frozen=True)
 class ExcelAvailability:
     available: bool
@@ -163,6 +165,12 @@ def _calculator_lock_error(calculator_path: Path) -> str | None:
 
 
 def _excel_com_error() -> str | None:
+    if getattr(xw, "__name__", None) == "xlwings":
+        return _excel_com_error_in_subprocess()
+    return _excel_com_error_direct()
+
+
+def _excel_com_error_direct() -> str | None:
     app = None
     try:
         app = xw.App(visible=False, add_book=False)
@@ -172,6 +180,35 @@ def _excel_com_error() -> str | None:
     finally:
         if app is not None:
             app.quit()
+
+
+def _excel_com_error_in_subprocess() -> str | None:
+    script = (
+        "import xlwings as xw\n"
+        "app = None\n"
+        "try:\n"
+        "    app = xw.App(visible=False, add_book=False)\n"
+        "finally:\n"
+        "    if app is not None:\n"
+        "        app.quit()\n"
+    )
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-c", script],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=EXCEL_COM_PREFLIGHT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return (
+            "Excel COM preflight timed out after "
+            f"{EXCEL_COM_PREFLIGHT_TIMEOUT_SECONDS}s"
+        )
+    if completed.returncode != 0:
+        message = (completed.stderr or completed.stdout or "").strip()
+        return f"Excel COM is unavailable: {message or f'exit code {completed.returncode}'}"
+    return None
 
 
 def _calculator_local_path(product_type: str) -> Path:
