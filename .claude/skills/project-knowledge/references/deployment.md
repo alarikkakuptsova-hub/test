@@ -48,7 +48,7 @@ Deployment process, infrastructure, and production operations for AI agents.
 
 ## Deployment Triggers
 
-**Production:** Manual start — `python bot/main.py` or Windows Task Scheduler / Windows Service wrapper.
+**Production:** Manual start — `python -m bot.main` or Windows Task Scheduler / Windows Service wrapper.
 
 **No CI/CD configured** — local-only deployment, no remote git server.
 
