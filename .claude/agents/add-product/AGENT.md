@@ -31,23 +31,32 @@ Interview the requester and collect:
 ## Workflow
 
 1. Validate completeness of the interview answers.
-2. Add one `ProductConfig` in `bot/products/registry.py`.
-3. Add or update generated fixture examples in `bot/products/fixtures.py` so
+2. Create a JSON spec and run the scaffold helper:
+
+   ```powershell
+   python scripts/add_product_scaffold.py path/to/product.json
+   ```
+
+   Use `python scripts/add_product_scaffold.py --example` for the expected
+   shape.
+
+3. Add the printed `ProductConfig` block in `bot/products/registry.py`.
+4. Add or update generated fixture examples in `bot/products/fixtures.py` so
    every `required_params` item is covered. Do not duplicate per-product
    fixture text manually unless the extractor needs product-specific wording.
-4. Run registry contract tests:
+5. Run registry contract tests:
 
    ```powershell
    python scripts/llm_quality.py
    ```
 
-5. Run full QA:
+6. Run full QA:
 
    ```powershell
    python scripts/pre_deploy_qa.py
    ```
 
-6. Update project knowledge:
+7. Update project knowledge:
    - `.claude/skills/project-knowledge/references/product-rules.md`
    - `.claude/skills/project-knowledge/references/architecture.md`, if the
      product changes shared routing or external operations
@@ -61,6 +70,9 @@ Interview the requester and collect:
   `yougile.py`.
 - Base test fixtures are generated from `ProductConfig` by
   `bot/products/fixtures.py`.
+- `scripts/add_product_scaffold.py` validates the JSON spec, rejects registry
+  conflicts, prints the ready `ProductConfig` block, and returns exit code `2`
+  when required params need new generated fixture examples.
 - `tests/test_llm_mapping.py` must prove the generated request pre-extracts
   required params without Ollama.
 - `tests/test_intake_logic.py` must prove the generated request reaches FSM

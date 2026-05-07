@@ -30,6 +30,8 @@ For new products, follow `.claude/agents/add-product/AGENT.md`: interview for th
 
 Generated product intake fixtures live in `bot/products/fixtures.py`. They build one structured manager request per `ProductConfig`, and feed both LLM pre-extraction tests and intake FSM tests. When adding a new required param name, add its sample value there first.
 
+Use `python scripts/add_product_scaffold.py --example` to get the JSON shape for a new product, then `python scripts/add_product_scaffold.py path/to/product.json` to validate it and print the `ProductConfig` block. Exit code `2` means the product spec is structurally valid, but `bot/products/fixtures.py` needs examples for new required param names.
+
 ### Excel COM is blocking
 xlwings COM calls are synchronous and blocking. Run them in `asyncio.get_event_loop().run_in_executor(None, ...)` to avoid blocking the bot event loop.
 
