@@ -580,6 +580,25 @@ async def test_dry_run_skips_external_writes(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_dry_run_start_keeps_confirmation_buttons(monkeypatch):
+    state = DummyState()
+    text = (
+        'Ограждения для застеклённых лоджий. Объект: ЖК Тест. Клиент: ООО Ромашка. '
+        'Количество: 1. Длина: 2000. Желаемая дата поставки: 20.05.2026. '
+        'Город поставки: Хабаровск.'
+    )
+    monkeypatch.setattr(intake.contacts, 'search_contact', lambda name: (_ for _ in ()).throw(AssertionError("contacts should not be called")))
+    monkeypatch.setattr(intake.excel, 'check_excel_available', lambda product_type: (_ for _ in ()).throw(AssertionError("excel should not be called")))
+
+    result = await intake.start_intake_flow(5, text, state, dry_run=True)
+    data = await state.get_data()
+
+    assert result['status'] == 'confirm_order'
+    assert data['dry_run'] is True
+    assert state.state == IntakeForm.waiting_confirm
+
+
+@pytest.mark.asyncio
 async def test_resume_draft_restores_state_and_continues(monkeypatch):
     state = DummyState()
     request_id = await db.create_request(user_id=5)

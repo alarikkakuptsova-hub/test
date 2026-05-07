@@ -1254,8 +1254,6 @@ async def on_dryrun(message: Message, state: FSMContext) -> None:
         state,
         dry_run=True,
     )
-    if result.get("status") == "confirm_order":
-        result = await continue_after_params(message.from_user.id, state)
     await _send_intake_response(message, result)
 
 
