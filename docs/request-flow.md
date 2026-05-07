@@ -141,6 +141,7 @@ flowchart TD
 ## Current resilience additions
 
 - Product contracts now live in `bot/products/registry.py` as `ProductConfig`.
+- Intake FSM behavior that differs by product also lives in `ProductConfig`: quantity param passthrough, length normalization, length-based routing, and defaults confirmation.
 - Intake creates `request_id` at the start and carries it through FSM, structured logs, drafts, Sheets, and operation log.
 - Before external writes, validated params and order metadata are saved in SQLite `request_drafts`.
 - Excel preflight checks product calculator file existence, file lock, and Excel COM availability before contacts/Excel work starts.

@@ -79,7 +79,7 @@ docs/
 5. If fields are missing, the bot asks for them in one grouped follow-up.
 6. Manager answers with one text or voice message.
 7. Bot shows one confirmation screen for all products.
-8. For balconies, bot additionally shows default height/color confirmation.
+8. If the product config declares defaults-confirmation fields, bot shows a defaults confirmation before external writes.
 9. Before calculation, bot saves a SQLite draft and runs Excel preflight:
    - calculator file exists
    - calculator file is not locked
@@ -106,6 +106,7 @@ Each `ProductConfig` contains:
 - YouGile column
 - calculator filename and YouGile calculator-card titles
 - defaults
+- FSM behavior: quantity param mapping, length normalization, length-based routing, and defaults-confirmation fields
 - critical fields for confirmation policy
 
 Legacy names are mapped through `HISTORICAL_PRODUCT_NAMES`; new output should use canonical `display_name`.

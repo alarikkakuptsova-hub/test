@@ -39,11 +39,6 @@ CALCULATING_TEXT = "Рассчитываю, подождите..."
 STT_TOO_SHORT_TEXT = "Не расслышал, повторите или напишите текстом."
 STT_MIN_LENGTH = 10
 LLM_PROCESSING_TEXT = f"⏳ Обрабатываю Ваш запрос. На размышление потрачу до {llm.OLLAMA_TIMEOUT // 60} мин."
-BALCONY_ROUTING_NOTICE = (
-    "ℹ️ Длина больше 4000 мм, поэтому я заменил продукт на "
-    f"«{llm.PRODUCT_SMOKE_PASSAGES}» и использую соответствующий расчёт."
-)
-
 PARAM_QUESTION: dict[str, str] = {
     "object_name": "Для какого объекта расчёт? Укажите название ЖК или объекта.",
     "quantity": "Укажите количество изделий.",
@@ -133,26 +128,39 @@ def _render_missing_prompt(missing: list[str]) -> str:
     return "\n".join(lines)
 
 
-def _is_balcony_flow(data: dict[str, Any]) -> bool:
-    return data.get("product_type") == llm.PRODUCT_BALCONIES
+def _requires_defaults_confirmation(data: dict[str, Any]) -> bool:
+    return bool(_product_config_for_data(data).defaults_confirmation_fields)
 
 
-def _is_railing_flow(data: dict[str, Any]) -> bool:
-    return data.get("product_type") in (llm.PRODUCT_BALCONIES, llm.PRODUCT_SMOKE_PASSAGES)
+def _quantity_param_for_data(data: dict[str, Any]) -> str | None:
+    return _product_config_for_data(data).quantity_param
 
 
-def _apply_balcony_length_routing(data: dict[str, Any]) -> str:
-    """If product is balcony and length > 4000mm, reroute to smoke passages product."""
-    product_type = data.get("product_type")
-    if product_type != llm.PRODUCT_BALCONIES:
+def _apply_length_routing(data: dict[str, Any]) -> str:
+    product_config = _product_config_for_data(data)
+    product_type = product_config.display_name
+    rule = product_config.length_routing
+    if rule is None:
         return product_type
-    length_raw = data.get("params", {}).get("длина")
+    length_raw = data.get("params", {}).get(rule.param_name)
     if not length_raw:
         return product_type
     length_mm = llm.normalize_length_to_mm(str(length_raw))
     if length_mm is None:
         return product_type
-    return llm.resolve_balcony_product_by_length(length_mm)
+    if length_mm > rule.threshold_mm:
+        return registry.get_product(rule.target_product_id).display_name
+    return product_type
+
+
+def _build_length_routing_notice(source_product: str, routed_product: str) -> str:
+    source_config = registry.get_product(source_product)
+    rule = source_config.length_routing
+    threshold_mm = rule.threshold_mm if rule else 4000
+    return (
+        f"ℹ️ Длина больше {threshold_mm} мм, поэтому я заменил продукт на "
+        f"«{routed_product}» и использую соответствующий расчёт."
+    )
 
 
 def _missing_for_confirmation(data: dict[str, Any]) -> list[str]:
@@ -336,9 +344,9 @@ def _build_excel_params(data: dict[str, Any]) -> dict[str, Any]:
     product_config = _product_config_for_data(data)
     for key, value in product_config.defaults.items():
         params.setdefault(key, value)
-    if _is_railing_flow(data):
-        if data.get("quantity") is not None:
-            params["количество"] = str(data["quantity"])
+    quantity_param = _quantity_param_for_data(data)
+    if quantity_param and data.get("quantity") is not None:
+        params[quantity_param] = str(data["quantity"])
     return params
 
 
@@ -371,41 +379,50 @@ def _render_order_summary(data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _render_balcony_defaults_summary(data: dict[str, Any]) -> str:
+def _render_defaults_summary(data: dict[str, Any]) -> str:
     params = dict(data.get("params", {}))
     product_config = _product_config_for_data(data)
-    height = params.get("высота_общая") or product_config.defaults.get("высота_общая", BALCONY_DEFAULT_HEIGHT)
-    color = params.get("цвет") or product_config.defaults.get("цвет", BALCONY_DEFAULT_COLOR)
-    return (
-        "Проверьте данные для расчёта:\n\n"
-        f"Объект: {data.get('object_name')}\n"
-        f"Клиент: {data.get('client_name')}\n"
-        f"Телефон: {data.get('client_phone') or 'не указан'}\n"
-        f"Длина ограждения: {params.get('длина')}\n"
-        f"Количество: {data.get('quantity')}\n"
-        f"Желаемая дата поставки: {data.get('delivery_date')}\n"
-        f"Город поставки: {data.get('delivery_city')}\n\n"
-        "Значения по умолчанию:\n"
-        f"- Высота общая: {height} мм\n"
-        f"- Цвет: RAL {color}\n\n"
-        "Оставить как есть или изменить?"
-    )
+    lines = [
+        "Проверьте данные для расчёта:",
+        "",
+        f"Объект: {data.get('object_name')}",
+        f"Клиент: {data.get('client_name')}",
+        f"Телефон: {data.get('client_phone') or 'не указан'}",
+        f"Количество: {data.get('quantity')}",
+        f"Желаемая дата поставки: {data.get('delivery_date')}",
+        f"Город поставки: {data.get('delivery_city')}",
+    ]
+    if product_config.required_params:
+        lines.extend(["", "Параметры:"])
+        for field_name in product_config.required_params:
+            lines.append(f"- {_field_label(field_name)}: {params.get(field_name)}")
+    lines.extend(["", "Значения по умолчанию:"])
+    for field_name in product_config.defaults_confirmation_fields:
+        value = params.get(field_name) or product_config.defaults[field_name]
+        suffix = " мм" if field_name == "высота_общая" else ""
+        prefix = "RAL " if field_name == "цвет" else ""
+        lines.append(f"- {_field_label(field_name)}: {prefix}{value}{suffix}")
+    lines.extend(["", "Оставить как есть или изменить?"])
+    return "\n".join(lines)
 
 
 async def _request_order_confirmation(state: FSMContext) -> dict[str, Any]:
     data = await state.get_data()
-    routed_product = _apply_balcony_length_routing(data)
+    routed_product = _apply_length_routing(data)
     if routed_product != data.get("product_type"):
-        await state.update_data(product_type=routed_product, routing_notice=BALCONY_ROUTING_NOTICE)
+        await state.update_data(
+            product_type=routed_product,
+            routing_notice=_build_length_routing_notice(data["product_type"], routed_product),
+        )
         data = await state.get_data()
-    # Normalize balcony length to mm in params
-    if data.get("product_type") in (llm.PRODUCT_BALCONIES, llm.PRODUCT_SMOKE_PASSAGES):
+    normalize_length_param = _product_config_for_data(data).normalize_length_param
+    if normalize_length_param:
         params = dict(data.get("params", {}))
-        raw_length = params.get("длина")
+        raw_length = params.get(normalize_length_param)
         if raw_length:
             length_mm = llm.normalize_length_to_mm(str(raw_length))
             if length_mm is not None:
-                params["длина"] = str(length_mm)
+                params[normalize_length_param] = str(length_mm)
                 await state.update_data(params=params)
                 data = await state.get_data()
     missing = _missing_for_confirmation(data)
@@ -424,7 +441,7 @@ def _product_config_for_data(data: dict[str, Any]) -> registry.ProductConfig:
             return registry.get_product(product_type)
         except KeyError:
             pass
-    return registry.get_product(llm.PRODUCT_BALCONIES)
+    return registry.get_default_product()
 
 
 async def start_intake_flow(
@@ -712,9 +729,9 @@ async def resume_draft(
 
 async def _maybe_continue_after_collection(user_id: int, state: FSMContext, notify=None) -> dict[str, Any]:
     data = await state.get_data()
-    if _is_balcony_flow(data) and not data.get("defaults_confirmed"):
+    if _requires_defaults_confirmation(data) and not data.get("defaults_confirmed"):
         await state.set_state(IntakeForm.waiting_defaults_confirm)
-        return {"status": "confirm_defaults", "summary": _render_balcony_defaults_summary(data)}
+        return {"status": "confirm_defaults", "summary": _render_defaults_summary(data)}
     return await continue_after_params(user_id, state, notify=notify)
 
 
@@ -1057,8 +1074,9 @@ async def _handle_waiting_param_input(message: Message, state: FSMContext, text:
 async def on_defaults_keep(callback: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
     params = dict(data.get("params", {}))
-    params.setdefault("высота_общая", BALCONY_DEFAULT_HEIGHT)
-    params.setdefault("цвет", BALCONY_DEFAULT_COLOR)
+    product_config = _product_config_for_data(data)
+    for field_name in product_config.defaults_confirmation_fields:
+        params.setdefault(field_name, product_config.defaults[field_name])
     await state.update_data(params=params, defaults_confirmed=True, state_updated_at=time.time())
     final = await continue_after_params(
         callback.from_user.id,

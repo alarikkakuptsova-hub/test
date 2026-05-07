@@ -14,6 +14,14 @@ PRODUCT_REECHED_CEILINGS = "Реечные потолки"
 PRODUCT_BALCONIES = "Ограждения для застеклённых лоджий"
 PRODUCT_AC_BOXES = "Короба кондиционеров"
 PRODUCT_SMOKE_PASSAGES = "Ограждения для незадымляемых переходов"
+DEFAULT_PRODUCT_ID = "balconies"
+
+
+@dataclass(frozen=True)
+class LengthRoutingRule:
+    param_name: str
+    threshold_mm: int
+    target_product_id: str
 
 
 @dataclass(frozen=True)
@@ -30,6 +38,10 @@ class ProductConfig:
     calculator_file: str
     calculator_titles: tuple[str, ...]
     defaults: dict[str, Any] = field(default_factory=dict)
+    quantity_param: str | None = None
+    normalize_length_param: str | None = None
+    length_routing: LengthRoutingRule | None = None
+    defaults_confirmation_fields: tuple[str, ...] = ()
     critical_fields: frozenset[str] = field(
         default_factory=lambda: frozenset({"delivery_date", "client_name"})
     )
@@ -64,6 +76,19 @@ class ProductConfig:
             raise ProductConfigError(
                 f"defaults conflict with required_params for {self.product_id}: {sorted(conflicts)}"
             )
+        if self.quantity_param is not None and self.quantity_param not in self.param_map:
+            raise ProductConfigError(
+                f"quantity_param has no Excel mapping for {self.product_id}: {self.quantity_param}"
+            )
+        if self.normalize_length_param is not None and self.normalize_length_param not in self.param_map:
+            raise ProductConfigError(
+                f"normalize_length_param has no Excel mapping for {self.product_id}: {self.normalize_length_param}"
+            )
+        for default_field in self.defaults_confirmation_fields:
+            if default_field not in self.defaults:
+                raise ProductConfigError(
+                    f"defaults confirmation field '{default_field}' has no default for {self.product_id}"
+                )
 
 
 PRODUCTS: tuple[ProductConfig, ...] = (
@@ -135,6 +160,14 @@ PRODUCTS: tuple[ProductConfig, ...] = (
             "Балконные ограждения (застекленные лоджии)",
         ),
         defaults={"высота_общая": "1250", "цвет": "9005"},
+        quantity_param="количество",
+        normalize_length_param="длина",
+        length_routing=LengthRoutingRule(
+            param_name="длина",
+            threshold_mm=4000,
+            target_product_id="smoke_passages",
+        ),
+        defaults_confirmation_fields=("высота_общая", "цвет"),
         critical_fields=frozenset({"delivery_date", "client_name"}),
     ),
     ProductConfig(
@@ -178,6 +211,8 @@ PRODUCTS: tuple[ProductConfig, ...] = (
         calculator_file="Калькуляция_Незадымляемых  переходов +ЧМ+_КП_новое 2026 СТАНДАРТ.xlsx",
         calculator_titles=("Ограждения незадымляемых переходов КП + Спецка",),
         defaults={"высота_общая": "1250", "цвет": "9005"},
+        quantity_param="количество",
+        normalize_length_param="длина",
         critical_fields=frozenset({"delivery_date", "client_name"}),
     ),
 )
@@ -216,6 +251,12 @@ def validate_registry(products: tuple[ProductConfig, ...] = PRODUCTS) -> None:
                     f"historical name {historical_name!r} conflicts with alias of {alias_owner}"
                 )
             historical_names[normalized] = product.product_id
+    for product in products:
+        if product.length_routing and product.length_routing.target_product_id not in product_ids:
+            raise ProductConfigError(
+                f"length routing target is unknown for {product.product_id}: "
+                f"{product.length_routing.target_product_id}"
+            )
 
 
 def get_product(product_type: str) -> ProductConfig:
@@ -223,6 +264,10 @@ def get_product(product_type: str) -> ProductConfig:
         if product.display_name == product_type or product.product_id == product_type:
             return product
     raise KeyError(product_type)
+
+
+def get_default_product() -> ProductConfig:
+    return get_product(DEFAULT_PRODUCT_ID)
 
 
 def _normalize_alias(value: str) -> str:

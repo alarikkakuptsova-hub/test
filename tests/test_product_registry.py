@@ -50,9 +50,19 @@ def test_registry_full_product_config_contract():
         assert product.product_id.isascii()
         assert product.critical_fields == frozenset({"delivery_date", "client_name"})
         assert not (set(product.defaults) & set(product.required_params))
+        if product.quantity_param is not None:
+            assert product.quantity_param in product.param_map
+        if product.normalize_length_param is not None:
+            assert product.normalize_length_param in product.param_map
+        for field_name in product.defaults_confirmation_fields:
+            assert field_name in product.defaults
+        if product.length_routing is not None:
+            assert product.length_routing.param_name in product.param_map
+            assert registry.get_product(product.length_routing.target_product_id)
 
     assert registry.HISTORICAL_PRODUCT_NAMES["Балконы / ограждения"] == registry.PRODUCT_BALCONIES
     assert registry.HISTORICAL_PRODUCT_NAMES["Незадымляемые переходы"] == registry.PRODUCT_SMOKE_PASSAGES
+    assert registry.get_default_product().product_id == registry.DEFAULT_PRODUCT_ID
 
 
 def test_registry_rejects_duplicate_alias_between_products():

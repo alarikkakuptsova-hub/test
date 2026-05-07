@@ -16,7 +16,13 @@ faster-whisper and Ollama must NOT run simultaneously — 8 GB RAM constraint. U
 Managers should see a queue-aware message when another inference job is already processing.
 
 ### Product contracts
-Do not duplicate product metadata across services. Product aliases, required params, Excel cell maps, defaults, YouGile columns, calculator filenames, and calculator-card titles live in `bot/products/registry.py`.
+Do not duplicate product metadata across services. Product aliases, required params, Excel cell maps, defaults, YouGile columns, calculator filenames, calculator-card titles, and intake FSM behavior live in `bot/products/registry.py`.
+
+Config-driven FSM behavior includes:
+- `quantity_param` for copying the common order quantity into calculator params
+- `normalize_length_param` for converting meter inputs into millimeters before confirmation/export
+- `length_routing` for product switches such as long balcony railings -> smoke passages
+- `defaults_confirmation_fields` for products that need a keep/change defaults step
 
 `llm.py`, `excel.py`, and `yougile.py` should import product maps from the registry.
 

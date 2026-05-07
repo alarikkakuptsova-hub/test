@@ -6,7 +6,13 @@ Business rules for intake, calculator selection, KPI generation, Sheets, and You
 
 ## Common Rules For All Products
 
-Product contracts live in `bot/products/registry.py`. Update that registry first when product aliases, required params, defaults, Excel cells, YouGile columns, calculator filenames, or calculator-card titles change.
+Product contracts live in `bot/products/registry.py`. Update that registry first when product aliases, required params, defaults, Excel cells, YouGile columns, calculator filenames, calculator-card titles, or intake FSM behavior change.
+
+FSM behavior belongs in `ProductConfig`:
+- quantity passthrough to calculator params: `quantity_param`
+- length normalization: `normalize_length_param`
+- length-based product routing: `length_routing`
+- manager defaults confirmation: `defaults_confirmation_fields`
 
 1. For every supported product, the bot must collect these common business fields:
    - object name
