@@ -262,6 +262,23 @@ def test_specific_product_alias_wins_over_generic_alias():
     assert result["product_type"] == llm.PRODUCT_SMOKE_PASSAGES
 
 
+def test_balcony_missing_ignores_non_required_llm_fields():
+    result = llm._merge_missing_fields(
+        {
+            "product_type": llm.PRODUCT_BALCONIES,
+            "params": {"длина": "3800"},
+            "missing": ["высота", "материал"],
+            "client_name": "Ерофей",
+            "object_name": "ЖК Фасад",
+            "quantity": 38,
+            "delivery_date": "20.05.2026",
+            "delivery_city": "Ярославль",
+        }
+    )
+
+    assert result == []
+
+
 def test_balcony_short_alias_over_threshold_can_be_routed_to_smoke_passages():
     result = llm._pre_extract_from_text("Балконы. Длина: 4,5 м.")
     length_mm = llm.normalize_length_to_mm(result["params"]["длина"])

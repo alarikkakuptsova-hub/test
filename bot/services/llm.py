@@ -667,9 +667,20 @@ def _extract_delivery_city(source_text: str) -> str | None:
 
 
 def _merge_missing_fields(result: dict[str, Any]) -> list[str]:
+    product_type = result.get("product_type")
+    allowed_missing = {
+        "client_name",
+        "object_name",
+        "quantity",
+        "delivery_date",
+        "delivery_city",
+    }
+    if product_type in REQUIRED_PARAMS:
+        allowed_missing.update(REQUIRED_PARAMS[product_type])
+
     missing: list[str] = []
     for item in result.get("missing", []):
-        if isinstance(item, str) and item not in missing:
+        if isinstance(item, str) and item in allowed_missing and item not in missing:
             missing.append(item)
 
     if not result.get("client_name") and "client_name" not in missing:
@@ -683,7 +694,6 @@ def _merge_missing_fields(result: dict[str, Any]) -> list[str]:
     if not result.get("delivery_city") and "delivery_city" not in missing:
         missing.append("delivery_city")
 
-    product_type = result.get("product_type")
     params = result.get("params") or {}
     if product_type in REQUIRED_PARAMS:
         for name in REQUIRED_PARAMS[product_type]:
