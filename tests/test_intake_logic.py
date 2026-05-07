@@ -38,10 +38,11 @@ class DummyBot:
 
 
 class DummyMessage:
-    def __init__(self):
+    def __init__(self, user_id=1, text=None):
         self.answers = []
         self.documents = []
-        self.from_user = type('User', (), {'id': 1})()
+        self.from_user = type('User', (), {'id': user_id})()
+        self.text = text
         self.bot = DummyBot()
 
     async def answer(self, text, **kwargs):
@@ -599,6 +600,22 @@ async def test_dry_run_start_keeps_confirmation_buttons(monkeypatch):
     assert result['status'] == 'confirm_order'
     assert data['dry_run'] is True
     assert state.state == IntakeForm.waiting_confirm
+
+
+@pytest.mark.asyncio
+async def test_dryrun_command_text_is_readable_for_admin_errors():
+    state = DummyState()
+    denied = DummyMessage(user_id=999, text='/dryrun test')
+
+    await intake.on_dryrun(denied, state)
+
+    assert denied.answers == [("Нет доступа.", {})]
+
+    missing_text = DummyMessage(user_id=intake.config.ADMIN_TELEGRAM_ID, text='/dryrun')
+
+    await intake.on_dryrun(missing_text, state)
+
+    assert missing_text.answers == [("Пример: /dryrun Тип продукта: Короба. Объект: ...", {})]
 
 
 @pytest.mark.asyncio

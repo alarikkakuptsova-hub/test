@@ -119,5 +119,5 @@ def _display_product_name(product_type: str | None) -> str:
 
 def _top_lines(counter: Counter[str], limit: int = 5) -> list[str]:
     if not counter:
-        return ["- РЅРµС‚ РґР°РЅРЅС‹С…"]
+        return ["- нет данных"]
     return [f"- {name}: {count}" for name, count in counter.most_common(limit)]

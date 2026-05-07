@@ -717,7 +717,7 @@ async def resume_draft(
         client_name=order_meta.get("client_name"),
         client_phone=order_meta.get("client_phone"),
         object_name=order_meta.get("object_name"),
-        quantity=order_meta.get("quantity") or params.get("РєРѕР»РёС‡РµСЃС‚РІРѕ"),
+        quantity=order_meta.get("quantity") or params.get("количество"),
         delivery_date=order_meta.get("delivery_date"),
         delivery_city=order_meta.get("delivery_city"),
         retry_counts={},
@@ -1242,12 +1242,12 @@ async def on_voice(message: Message, bot: Bot, state: FSMContext) -> None:
 @router.message(Command("dryrun"))
 async def on_dryrun(message: Message, state: FSMContext) -> None:
     if int(message.from_user.id) != config.ADMIN_TELEGRAM_ID:
-        await message.answer("РќРµС‚ РґРѕСЃС‚СѓРїР°.")
+        await message.answer("Нет доступа.")
         return
 
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2 or not parts[1].strip():
-        await message.answer("РџСЂРёРјРµСЂ: /dryrun РўРёРї РїСЂРѕРґСѓРєС‚Р°: РљРѕСЂРѕР±Р°. РћР±СЉРµРєС‚: ...")
+        await message.answer("Пример: /dryrun Тип продукта: Короба. Объект: ...")
         return
 
     await message.answer(_llm_processing_text())

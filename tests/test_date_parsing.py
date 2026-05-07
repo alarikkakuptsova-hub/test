@@ -64,3 +64,11 @@ async def test_generate_report_formats_sections():
     assert "→ Ограждения для застеклённых лоджий: 1" in result
     assert "→ Реечные фасады: 1" in result
     assert "⚠️ Сбои Excel: 1" in result
+
+
+@pytest.mark.asyncio
+async def test_generate_stats_empty_sections_are_readable():
+    result = await reporting.generate_stats(7)
+
+    assert "- нет данных" in result
+    assert "РЅРµС‚" not in result
