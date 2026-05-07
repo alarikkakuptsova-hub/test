@@ -169,9 +169,11 @@ No separate manager task is created.
 ### Attachments
 
 The card receives:
-- KPI PDF in task chat
-- drawing in task chat, if present
-- links to KPI and drawing appended to task `description`
+- KPI PDF uploaded to the task
+- drawing uploaded to the task, if present
+- plain document-name notes in task chat and `description`, for example `КП: <filename>` and `Чертёж: <filename>`
+
+Do not save raw URLs, hidden links, or clickable HTML links anywhere in the YouGile card text. Files are already stored in YouGile as task uploads.
 
 ### Calculator synchronization
 
@@ -179,17 +181,25 @@ Column:
 - `КАЛЬКУЛЯТОРЫ` -> `04bf7880-997f-4c42-819e-92c9bb7824ab`
 
 Matching rule:
-- local filename and YouGile filename must match
+- local filename and the uploaded YouGile Excel filename must match
+- calculator task lookup uses the product's known card-title aliases
 - freshness check:
   - prefer file date
   - fallback to task update date
 
 Known calculator cards:
-- `Балконы / ограждения` -> `Балконные ограждения (застекленные лоджии)`
-- `Незадымляемые переходы` -> `Ограждения незадымляемых переходов КП + Спецка`
+- `Ограждения для застеклённых лоджий` -> `Калькуляция_балконные_ограждения_для застекленных лоджий` or `Балконные ограждения (застекленные лоджии)`
+- `Ограждения для незадымляемых переходов` -> `Ограждения незадымляемых переходов КП + Спецка`
 - `Короба кондиционеров` -> `Короба кондиционеров + КП автомат`
 - `Реечные фасады` -> `Реечный фасад и профнастил +КП (для клиентов и менеджеров)`
 - `Реечные потолки` -> `Реечный потолок Т-профиль +КП (для клиентов и менеджеров)`
+
+Local calculator filenames:
+- `Ограждения для застеклённых лоджий` -> `Калькуляция_балконные_ограждения_для застекленных лоджий+ЧМ+_КП_новое 2026.xlsx`
+- `Ограждения для незадымляемых переходов` -> `Калькуляция_Незадымляемых  переходов +ЧМ+_КП_новое 2026 СТАНДАРТ.xlsx`
+- `Короба кондиционеров` -> `Калькуляция короба кондиционеров +КП автомат с удлинителем.xlsx`
+- `Реечные фасады` -> `КАЛЬКУЛЯТОР фасады с рейкой Т-профиль РОЗНИЦА + КП АВтомат для клиентов тираж v3.xlsx`
+- `Реечные потолки` -> `КАЛЬКУЛЯТОР потолки с рейкой Т-профиль РОЗНИЦА + КП АВтомат для клиентов тираж V5 Редактируемый.xlsx`
 
 ---
 
@@ -210,14 +220,32 @@ Known calculator cards:
 
 ### Delivery city cells
 
-- `Балконы / ограждения` -> `Балконы!B1`
-- `Незадымляемые переходы` -> `Балконы!D1`
+- `Ограждения для застеклённых лоджий` -> `Балконы!B1`
+- `Ограждения для незадымляемых переходов` -> `Балконы!D1`
 - `Реечные потолки` -> `Потолки!C2`
 - `Реечные фасады` -> `Фасады!C2`
 - `Короба кондиционеров` -> `Короба!B1`
 
 ---
 
+### Product parameter cells
+
+- `Ограждения для застеклённых лоджий`:
+  - `длина` -> `Балконы!C4`
+  - `высота_общая` -> `Балконы!C5`
+  - `цвет` -> `Балконы!C10`
+  - `количество` -> `Балконы!C15`
+- `Ограждения для незадымляемых переходов`:
+  - `длина` -> `Балконы!C4`
+  - `высота_общая` -> `Балконы!C5`
+  - `цвет` -> `Балконы!C13`
+  - `количество` -> `Балконы!C17`
+
+For both products, only `длина` is product-required at intake. Height, color, and quantity are filled from defaults/common quantity when the manager does not provide them.
+
+---
+
 ## Balcony-specific rule
 
-- If balcony length is greater than `4000 mm`, use the `Незадымляемые переходы` calculator path instead of the balcony calculator.
+- If balcony length is `4000 mm` or less, keep `Ограждения для застеклённых лоджий`.
+- If balcony length is greater than `4000 mm`, switch to `Ограждения для незадымляемых переходов`, use the smoke-passage calculator path, and warn the manager about the product replacement.

@@ -144,6 +144,8 @@ async def test_attach_offer_pdf_uploads_file_and_posts_chat_message(monkeypatch)
         assert session.calls[1][1]["json"]["label"] == "КП"
         assert session.calls[1][1]["json"]["text"] == "КП: test-yougile-offer.pdf"
         assert "test-yougile-offer.pdf" in session.calls[1][1]["json"]["textHtml"]
+        assert "href=" not in session.calls[1][1]["json"]["textHtml"]
+        assert "https://yougile.com/user-data/test/request.pdf" not in session.calls[1][1]["json"]["textHtml"]
         assert session.calls[2][0].endswith("/tasks/task-123")
         assert session.calls[3][0].endswith("/tasks/task-123")
         assert "КП: test-yougile-offer.pdf" in session.calls[3][1]["json"]["description"]
@@ -169,6 +171,8 @@ async def test_attach_drawing_uploads_file_and_posts_chat_message(monkeypatch):
         assert session.calls[1][1]["json"]["label"] == "Чертёж"
         assert session.calls[1][1]["json"]["text"] == "Чертёж: test-drawing.png"
         assert "test-drawing.png" in session.calls[1][1]["json"]["textHtml"]
+        assert "href=" not in session.calls[1][1]["json"]["textHtml"]
+        assert "https://yougile.com/user-data/test/request.pdf" not in session.calls[1][1]["json"]["textHtml"]
         assert "Чертёж: test-drawing.png" in session.calls[3][1]["json"]["description"]
         assert "Чертёж: https://yougile.com/user-data/test/request.pdf" not in session.calls[3][1]["json"]["description"]
         assert "href=" not in session.calls[3][1]["json"]["description"]

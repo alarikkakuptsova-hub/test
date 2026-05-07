@@ -39,6 +39,7 @@ Business rules for intake, calculator selection, KPI generation, Sheets, and You
    - `КП: <filename>`
    - `Чертёж: <filename>`
    - do not save raw URLs, hidden links, or clickable HTML links in the description
+   - do not save raw URLs, hidden links, or clickable HTML links in task chat messages either
 13. Before calculation, the bot must synchronize the local Excel calculator with YouGile:
    - prefer file date
    - if file date is unavailable, use task update date
@@ -52,7 +53,7 @@ Source: `Правила рассчета для балконов.txt`
 
 1. Means railing for glazed loggias.
 2. If length is greater than `4000 mm`, this is not a balcony quote anymore:
-   - route to `Незадымляемые переходы`
+   - route to `Ограждения для незадымляемых переходов`
    - use the corresponding calculator
    - rename the product in user-facing flow and generated artifacts
    - warn the manager that the product was replaced because the length is greater than `4000 mm`
@@ -81,11 +82,32 @@ Source: `Правила рассчета для балконов.txt`
 
 ---
 
-## Незадымляемые переходы
+## Ограждения для незадымляемых переходов
 
 1. Selected directly by product type, or indirectly when balcony length is greater than `4000 mm`.
-2. Delivery city is written to:
+2. Required smoke-passage intake fields:
+   - object name
+   - client name / company name
+   - length
+   - quantity
+   - desired delivery date
+   - delivery city
+3. Product-required calculator params:
+   - `длина`
+4. Default values when missing:
+   - `высота_общая`: `1250`
+   - `цвет`: `9005`
+5. Calculator input cells:
+   - `Балконы!C4` -> length
+   - `Балконы!C5` -> overall height
+   - `Балконы!C13` -> color
+   - `Балконы!C17` -> quantity
+6. Delivery city is written to:
    - `Балконы!D1`
+7. YouGile operational column is the same as balcony/glazed-loggia products:
+   - `86808840-3106-4634-a46b-97d3ca168940`
+8. Google Sheets keeps the actual product name:
+   - `Ограждения для незадымляемых переходов`
 
 ---
 

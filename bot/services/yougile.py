@@ -145,7 +145,7 @@ async def _attach_file_to_task(task_id: str, file_path: str, label: str, descrip
     await _post_chat_message(
         task_id,
         text=f"{label}: {file.name}",
-        text_html=f'<p>{label}: <a href="{full_url}">{file.name}</a></p>',
+        text_html=f"<p>{label}: {file.name}</p>",
         label=label,
     )
     try:

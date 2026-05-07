@@ -697,3 +697,15 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 **Summary:** User verified in Telegram that a balcony/glazed-loggia request with length under `4000 mm` stays on `Ограждения для застеклённых лоджий` and calculates correctly. This confirms the split rule: length `4000 mm` or less keeps the glazed-loggia calculator; length greater than `4000 mm` switches to `Ограждения для незадымляемых переходов` with a user-facing warning.
 
 **Documentation:** Updated `docs/request-flow.md`, `work/completed/phase-1-mop/user-spec.md`, `work/completed/phase-1-mop/tech-spec.md`, and product knowledge with the final rules for common required fields, grouped clarification, YouGile description entries without links, and smoke-passage routing.
+
+## References Sync: Smoke Passages And YouGile Links (2026-05-07)
+
+**Status:** Done locally
+**Commit:** uncommitted
+**Agent:** user + main agent
+
+**Summary:** Audited `.claude/skills/project-knowledge/references/` against the current code after commit `3fd31b9`. Updated canonical product naming for `Ограждения для незадымляемых переходов`, YouGile column routing, smoke-passage required params and Excel cells, balcony calculator card title aliases, and local calculator filenames. Also removed the remaining YouGile card-link behavior from chat `textHtml`: uploaded documents are now referenced in YouGile card text by plain names only, with no raw URLs, hidden links, or clickable HTML links.
+
+**Verification:**
+- `python -m pytest tests/test_yougile.py tests/test_llm_mapping.py tests/test_excel_service.py tests/test_sheets_colors.py -q` -> 51 passed, 1 pytest cache warning only.
+- `python -m pytest tests -q` -> 118 passed, 1 pytest cache warning only.

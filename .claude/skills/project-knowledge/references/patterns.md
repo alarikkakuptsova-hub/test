@@ -28,7 +28,7 @@ Cell background colors carry business meaning — never set them arbitrarily:
 - **White + date** = КП was created by the bot; it is not treated as an active digest task unless manually colored as a task status
 
 ### Intake FSM: special fields vs params dict
-`object_name` and `quantity` are stored as **dedicated FSM state keys**, not inside the `params` dict. When `answer_missing_param()` processes these fields, it writes them via `extra` kwargs directly into FSM state. All other product parameters go into `params`. `PARAM_QUESTION` dict in `bot/handlers/intake.py` maps these field names to human-readable follow-up questions; `_question_for()` falls back to the raw field name if missing.
+Common business fields are stored as **dedicated FSM state keys**, not inside the `params` dict: `object_name`, `client_name`, `client_phone`, `quantity`, `delivery_date`, and `delivery_city`. All product-specific calculator parameters go into `params`. `PARAM_QUESTION` dict in `bot/handlers/intake.py` maps these field names to human-readable follow-up questions; `_question_for()` falls back to the raw field name if missing.
 
 ### YouGile column routing
 Product type → column UUID mapping is static config (loaded from env or a config dict), not discovered at runtime. See `old/project-brief.md` for all UUIDs.
@@ -93,7 +93,7 @@ Product type → column UUID mapping is static config (loaded from env or a conf
 The sheet "План МОП по СО (копия)" uses a 3-level hierarchy in column A:
 - **Object row** (bold) — construction site name, e.g. "ЖК Семейный"
 - **Contractor row** (non-bold) — company/client name, e.g. "ООО Ромашка"
-- **Product row** (non-bold) — product description, e.g. "Балконы / ограждения"
+- **Product row** (non-bold) — product description, e.g. "Ограждения для застеклённых лоджий"
 
 When writing a new order:
 1. Bot finds (or creates) the Object row matching `object_name` — inserts as bold at end if missing
@@ -122,9 +122,10 @@ At 18:00 on weekdays the bot sends a digest of tasks marked green with today's d
 ### YouGile card format
 
 Each new order creates one card:
-- **Title:** `{object_name} — {product_type}` (e.g. `ЖК Семейный — Балконы / ограждения`)
+- **Title:** `{object_name} — {product_type}` (e.g. `ЖК Семейный — Ограждения для застеклённых лоджий`)
 - **Column:** determined by product_type → column UUID mapping (see table below)
 - **Description:** contact name + product type + params list
+- **Documents:** uploaded files are referenced by plain names only (`КП: <filename>`, `Чертёж: <filename>`). Do not save raw URLs, hidden links, or clickable HTML links in card chat/description.
 
 No separate "manager task" is created in YouGile. Manager follow-up is tracked in Google Sheets (gray cells in the plan).
 
@@ -134,8 +135,10 @@ No separate "manager task" is created in YouGile. Manager follow-up is tracked i
 |---------|-------------|
 | Реечные фасады | `a4e0fe0c-a6cc-43f0-b0dd-1758e9c60d26` |
 | Реечные потолки | `8dff1230-29d0-4c15-84af-5ae2059419e8` |
-| Балконы / ограждения | `86808840-3106-4634-a46b-97d3ca168940` |
+| Ограждения для застеклённых лоджий | `86808840-3106-4634-a46b-97d3ca168940` |
 | Короба кондиционеров | `9cb0136b-aba1-4d4a-910c-4e9ab8ef0578` |
-| Незадымляемые переходы | `e9190aa0-096d-4a07-8280-fc918168209c` |
+| Ограждения для незадымляемых переходов | `86808840-3106-4634-a46b-97d3ca168940` |
 | Ограждение СВАРКА | `3200a208-dff6-49d1-810e-be3081848f89` |
 | КАЛЬКУЛЯТОРЫ | `04bf7880-997f-4c42-819e-92c9bb7824ab` |
+
+Legacy aliases such as `Балконы / ограждения` and `Незадымляемые переходы` can appear in older Sheets rows and reports, but new bot output should use canonical product names from `bot/services/llm.py`.
