@@ -163,6 +163,9 @@ async def test_continue_after_collection_requests_defaults_confirmation():
 
     assert result['status'] == 'confirm_defaults'
     assert 'Высота общая' in result['summary']
+    assert 'Длина ограждения: 2000' in result['summary']
+    assert 'Значения по умолчанию:' in result['summary']
+    assert '- Цвет: RAL 9005' in result['summary']
     assert state.state == IntakeForm.waiting_defaults_confirm
 
 

@@ -388,14 +388,17 @@ def _render_defaults_summary(data: dict[str, Any]) -> str:
         f"Объект: {data.get('object_name')}",
         f"Клиент: {data.get('client_name')}",
         f"Телефон: {data.get('client_phone') or 'не указан'}",
+    ]
+    if "длина" in product_config.required_params:
+        lines.append(f"Длина ограждения: {params.get('длина')}")
+    else:
+        for field_name in product_config.required_params:
+            lines.append(f"{_field_label(field_name)}: {params.get(field_name)}")
+    lines.extend([
         f"Количество: {data.get('quantity')}",
         f"Желаемая дата поставки: {data.get('delivery_date')}",
         f"Город поставки: {data.get('delivery_city')}",
-    ]
-    if product_config.required_params:
-        lines.extend(["", "Параметры:"])
-        for field_name in product_config.required_params:
-            lines.append(f"- {_field_label(field_name)}: {params.get(field_name)}")
+    ])
     lines.extend(["", "Значения по умолчанию:"])
     for field_name in product_config.defaults_confirmation_fields:
         value = params.get(field_name) or product_config.defaults[field_name]
