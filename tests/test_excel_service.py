@@ -90,6 +90,78 @@ def test_fill_and_export_raises_for_unknown_product(monkeypatch):
         excel._resolve_calculator_path('unknown-product')
 
 
+def test_check_excel_available_reports_missing_calculator(monkeypatch):
+    calculators_dir = Path('tests_artifacts/calculators-missing')
+    calculators_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(excel.config, 'CALCULATORS_DIR', str(calculators_dir))
+
+    result = excel.check_excel_available(excel.PRODUCT_BALCONIES)
+
+    assert result.available is False
+    assert result.error_type == "excel_calculator_missing"
+
+
+def test_check_excel_available_reports_missing_xlwings_after_file_check(monkeypatch):
+    calculators_dir = Path('tests_artifacts/calculators-preflight')
+    calculators_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(excel.config, 'CALCULATORS_DIR', str(calculators_dir))
+    calculator = calculators_dir / excel.CALCULATOR_FILES[excel.PRODUCT_BALCONIES]
+    calculator.write_text('stub', encoding='utf-8')
+    monkeypatch.setattr(excel, 'xw', None)
+
+    result = excel.check_excel_available(excel.PRODUCT_BALCONIES)
+
+    assert result.available is False
+    assert result.error_type == "excel_com_unavailable"
+    assert result.calculator_path == calculator.resolve()
+
+
+def test_check_excel_available_accepts_future_product_config_shape(monkeypatch):
+    calculators_dir = Path('tests_artifacts/calculators-product-config')
+    calculators_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(excel.config, 'CALCULATORS_DIR', str(calculators_dir))
+    calculator = calculators_dir / excel.CALCULATOR_FILES[excel.PRODUCT_BALCONIES]
+    calculator.write_text('stub', encoding='utf-8')
+
+    class FakeXlwings:
+        class App:
+            def __init__(self, visible=False, add_book=False):
+                self.visible = visible
+                self.add_book = add_book
+
+            def quit(self):
+                return None
+
+    monkeypatch.setattr(excel, 'xw', FakeXlwings)
+    product_config = type("ProductConfig", (), {"display_name": excel.PRODUCT_BALCONIES})()
+
+    result = excel.check_excel_available(product_config)
+
+    assert result.available is True
+    assert result.calculator_path == calculator.resolve()
+
+
+def test_check_excel_available_reports_com_failure(monkeypatch):
+    calculators_dir = Path('tests_artifacts/calculators-com-fail')
+    calculators_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(excel.config, 'CALCULATORS_DIR', str(calculators_dir))
+    calculator = calculators_dir / excel.CALCULATOR_FILES[excel.PRODUCT_BALCONIES]
+    calculator.write_text('stub', encoding='utf-8')
+
+    class BrokenXlwings:
+        class App:
+            def __init__(self, visible=False, add_book=False):
+                raise RuntimeError("COM down")
+
+    monkeypatch.setattr(excel, 'xw', BrokenXlwings)
+
+    result = excel.check_excel_available(excel.PRODUCT_BALCONIES)
+
+    assert result.available is False
+    assert result.error_type == "excel_com_unavailable"
+    assert "COM down" in str(result.message)
+
+
 def test_fill_params_uses_balcony_cells():
     workbook = DummyWorkbook()
 

@@ -138,3 +138,16 @@ flowchart TD
 - На целевой машине команда `python --version` должна отрабатывать напрямую; Windows App Execution Alias для Python отключён, короткая команда `python` снова указывает на рабочий Python.
 - Если на старте временно недоступен Telegram API, бот не должен завершаться.
 - Ошибки `set_my_commands()` и стартового polling должны переживаться retry-логикой.
+## Current resilience additions
+
+- Product contracts now live in `bot/products/registry.py` as `ProductConfig`.
+- Intake creates `request_id` at the start and carries it through FSM, structured logs, drafts, Sheets, and operation log.
+- Before external writes, validated params and order metadata are saved in SQLite `request_drafts`.
+- Excel preflight checks product calculator file existence, file lock, and Excel COM availability before contacts/Excel work starts.
+- External writes append to SQLite `operation_log`: `excel`, `sheets`, `yougile_card`, `yougile_pdf`, `yougile_drawing`.
+- Retry/resume reuses completed operations from `operation_log`.
+- Google Sheets writes internal `request_id` to column `D` and looks it up before inserting a new product row.
+- `/resume [request_id]` restores an unfinished draft and continues remaining steps.
+- `/dryrun <request text>` runs extraction/FSM validation without contacts, Excel, Sheets, or YouGile side effects.
+- `/stats [days]` gives admin a SQLite-backed business summary.
+- `OLLAMA_MODEL` controls the local Ollama model; use `python scripts/local_model_quality.py <model>` to compare extraction quality.

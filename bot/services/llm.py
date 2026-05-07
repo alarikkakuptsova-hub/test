@@ -3,15 +3,26 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from dataclasses import dataclass
 from datetime import date as _date
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
 from bot.config import config
-from bot.locks import stt_llm_lock
+from bot.locks import stt_llm_queue
+from bot.products.registry import (
+    PARAM_MAP,
+    PRODUCT_AC_BOXES,
+    PRODUCT_ALIASES,
+    PRODUCT_BALCONIES,
+    PRODUCT_REECHED_CEILINGS,
+    PRODUCT_REECHED_FACADES,
+    PRODUCT_SMOKE_PASSAGES,
+    REQUIRED_PARAMS,
+)
 
-OLLAMA_MODEL = "qwen2.5:7b"
+OLLAMA_MODEL = config.OLLAMA_MODEL
 OLLAMA_TIMEOUT = 300
 FALLBACK_RESULT = {
     "product_type": None,
@@ -25,78 +36,11 @@ FALLBACK_RESULT = {
     "delivery_city": None,
 }
 
-PRODUCT_REECHED_FACADES = "Реечные фасады"
-PRODUCT_REECHED_CEILINGS = "Реечные потолки"
-PRODUCT_BALCONIES = "Ограждения для застеклённых лоджий"
 BALCONY_LENGTH_THRESHOLD_MM = 4000
-PRODUCT_AC_BOXES = "Короба кондиционеров"
-PRODUCT_SMOKE_PASSAGES = "Ограждения для незадымляемых переходов"
 
 # Только эти два продукта имеют поле "материал" и только из этих материалов.
 ALLOWED_MATERIALS = frozenset({"черный металл", "оцинкованный металл"})
 PRODUCTS_WITH_MATERIAL = frozenset({PRODUCT_BALCONIES, PRODUCT_REECHED_FACADES})
-
-PARAM_MAP: dict[str, dict[str, tuple[str, str]]] = {
-    PRODUCT_REECHED_FACADES: {
-        "длина": ("КП", "B5"),
-        "высота": ("КП", "B6"),
-        "материал": ("КП", "B7"),
-    },
-    PRODUCT_REECHED_CEILINGS: {
-        "длина": ("КП", "B5"),
-        "ширина": ("КП", "B6"),
-        "цвет": ("КП", "B7"),
-    },
-    PRODUCT_BALCONIES: {
-        "длина": ("Балконы", "C4"),
-        "высота_общая": ("Балконы", "C5"),
-        "цвет": ("Балконы", "C10"),
-        "количество": ("Балконы", "C15"),
-    },
-    PRODUCT_AC_BOXES: {
-        "длина": ("КП", "B5"),
-        "ширина": ("КП", "B6"),
-        "глубина": ("КП", "B7"),
-    },
-    PRODUCT_SMOKE_PASSAGES: {
-        "длина": ("Балконы", "C4"),
-        "высота_общая": ("Балконы", "C5"),
-        "цвет": ("Балконы", "C13"),
-        "количество": ("Балконы", "C17"),
-    },
-}
-
-REQUIRED_PARAMS: dict[str, list[str]] = {
-    PRODUCT_REECHED_FACADES: ["длина", "высота", "материал"],
-    PRODUCT_REECHED_CEILINGS: ["длина", "ширина", "цвет"],
-    PRODUCT_BALCONIES: ["длина"],
-    PRODUCT_AC_BOXES: ["длина", "ширина", "глубина"],
-    PRODUCT_SMOKE_PASSAGES: ["длина"],
-}
-
-PRODUCT_ALIASES: dict[str, tuple[str, ...]] = {
-    PRODUCT_REECHED_FACADES: ("реечные фасады", "фасады"),
-    PRODUCT_REECHED_CEILINGS: ("реечные потолки", "потолки"),
-    PRODUCT_BALCONIES: (
-        "ограждения для застеклённых лоджий",
-        "ограждения для застекленных лоджий",
-        "балконы / ограждения",
-        "балконные ограждения",
-        "балконное ограждение",
-        "ограждения лоджий",
-        "ограждения балконов",
-        "балконы",
-        "балкон",
-        "ограждения",
-    ),
-    PRODUCT_AC_BOXES: ("короба кондиционеров", "короба для кондиционеров", "короба"),
-    PRODUCT_SMOKE_PASSAGES: (
-        "ограждения для незадымляемых переходов",
-        "ограждения незадымляемых переходов",
-        "незадымляемые переходы",
-        "переходы",
-    ),
-}
 
 PARAM_KEY_ALIASES = {
     "length": "длина",
@@ -144,12 +88,31 @@ PARAM_PATTERNS: dict[str, tuple[str, ...]] = {
 }
 
 
+ExtractionReason = Literal[
+    "missing",
+    "ambiguous",
+    "invalid_format",
+    "llm_only",
+    "default_applied",
+    "conflict",
+]
+FieldSource = Literal["regex", "llm", "user", "default"]
+
+
+@dataclass(frozen=True)
+class ExtractedField:
+    value: Any | None
+    source: FieldSource
+    validated: bool
+    reason: ExtractionReason | None = None
+
+
 async def extract_params(text: str, product_type: str | None = None) -> dict[str, Any]:
     pre_result = _pre_extract_from_text(text, product_type)
     if _is_pre_result_complete(pre_result) or _should_skip_ollama(text, pre_result):
         return pre_result
 
-    async with stt_llm_lock:
+    async with stt_llm_queue.job():
         loop = asyncio.get_running_loop()
         response_text = await loop.run_in_executor(
             None,
@@ -184,6 +147,21 @@ def _call_ollama(text: str, product_type: str | None = None) -> str:
 def _build_prompt(text: str, product_type: str | None) -> str:
     product_hint = product_type or "auto-detect"
     catalog = _build_catalog_hint()
+    known_hint = ""
+    missing_hint = ""
+    if product_type is not None:
+        pre_result = _pre_extract_from_text(text, product_type)
+        known = _known_values_for_prompt(pre_result)
+        if known:
+            known_hint = (
+                "Детерминированный парсер уже нашёл эти значения. "
+                "Не меняй их и не исправляй, используй как источник истины:\n"
+                f"{json.dumps(known, ensure_ascii=False, sort_keys=True)}\n"
+            )
+        missing_hint = (
+            "Заполняй через LLM только отсутствующие поля. "
+            f"Сейчас отсутствуют: {', '.join(pre_result.get('missing') or []) or 'нет'}.\n"
+        )
     return (
         "Ты извлекаешь структурированные параметры заказа из русскоязычных строительных заявок. "
         "Верни только JSON без пояснений и без markdown. "
@@ -192,6 +170,8 @@ def _build_prompt(text: str, product_type: str | None) -> str:
         "Если продукт не распознан, верни product_type = null. "
         "Каталог продуктов и допустимые русские ключи params:\n"
         f"{catalog}\n"
+        f"{known_hint}"
+        f"{missing_hint}"
         "ВАЖНО: все ключи внутри params должны быть ТОЛЬКО на русском языке и только из каталога выше. "
         "Нельзя использовать английские ключи вроде length, width, height, material, quantity.\n"
         "Если в тексте заявки встречается точное название продукта из каталога, скопируй его в product_type без изменений.\n"
@@ -260,18 +240,73 @@ def _build_catalog_hint() -> str:
     return "\n".join(lines)
 
 
+def _known_values_for_prompt(result: dict[str, Any]) -> dict[str, Any]:
+    known: dict[str, Any] = {}
+    for key in ("product_type", "client_name", "client_phone", "object_name", "quantity", "delivery_date", "delivery_city"):
+        value = result.get(key)
+        if value not in (None, "", {}):
+            known[key] = value
+    params = {key: value for key, value in (result.get("params") or {}).items() if value not in (None, "")}
+    if params:
+        known["params"] = params
+    return known
+
+
 def _pre_extract_from_text(text: str, product_type: str | None = None) -> dict[str, Any]:
-    result = FALLBACK_RESULT.copy()
-    result["product_type"] = _resolve_product_type(text, product_type)
-    result["client_name"] = _extract_client_name(text)
-    result["client_phone"] = _extract_phone(text)
-    result["object_name"] = _extract_object_name(text)
-    result["quantity"] = _extract_quantity(text)
-    result["delivery_date"] = _extract_delivery_date(text)
-    result["delivery_city"] = _extract_delivery_city(text)
-    result["params"] = _extract_params_from_text(text, result["product_type"])
+    fields = deterministic_extract(text, product_type)
+    result = _fields_to_result(fields)
     result["missing"] = _merge_missing_fields(result)
     return result
+
+
+def deterministic_extract(text: str, product_type: str | None = None) -> dict[str, ExtractedField]:
+    resolved_product = _resolve_product_type(text, product_type)
+    fields: dict[str, ExtractedField] = {
+        "product_type": _regex_field(resolved_product),
+        "client_name": _regex_field(_extract_client_name(text)),
+        "client_phone": _regex_field(_extract_phone(text)),
+        "object_name": _regex_field(_extract_object_name(text)),
+        "quantity": _regex_field(_extract_quantity(text)),
+        "delivery_date": _regex_field(_extract_delivery_date(text)),
+        "delivery_city": _regex_field(_extract_delivery_city(text)),
+    }
+    for param_name, value in _extract_params_from_text(text, resolved_product).items():
+        fields[f"params.{param_name}"] = _regex_field(value)
+    return _validate_extracted_fields(fields)
+
+
+def _fields_to_result(fields: dict[str, ExtractedField]) -> dict[str, Any]:
+    result = FALLBACK_RESULT.copy()
+    params: dict[str, Any] = {}
+    for field_name, field in fields.items():
+        if field_name.startswith("params."):
+            param_name = field_name.split(".", 1)[1]
+            if field.value is not None:
+                params[param_name] = field.value
+        elif field_name in result:
+            result[field_name] = field.value
+    result["params"] = params
+    return result
+
+
+def _regex_field(value: Any | None) -> ExtractedField:
+    if value in (None, ""):
+        return ExtractedField(value=None, source="regex", validated=False, reason="missing")
+    return ExtractedField(value=value, source="regex", validated=True)
+
+
+def _validate_extracted_fields(fields: dict[str, ExtractedField]) -> dict[str, ExtractedField]:
+    validated = dict(fields)
+    delivery_date = validated.get("delivery_date")
+    if delivery_date is not None and delivery_date.value:
+        if _parse_date_value(str(delivery_date.value)) is None:
+            validated["delivery_date"] = ExtractedField(
+                value=delivery_date.value,
+                source=delivery_date.source,
+                validated=False,
+                reason="invalid_format",
+            )
+    return validated
 
 
 def _extract_params_from_text(text: str, product_type: str | None) -> dict[str, Any]:
@@ -469,6 +504,17 @@ def _parse_russian_word_date(text: str) -> str | None:
         except ValueError:
             return None
     return candidate.strftime("%d.%m.%Y")
+
+
+def _parse_date_value(value: str) -> _date | None:
+    match = re.fullmatch(r"(\d{2})\.(\d{2})\.(\d{4})", value.strip())
+    if not match:
+        return None
+    day, month, year = (int(part) for part in match.groups())
+    try:
+        return _date(year, month, day)
+    except ValueError:
+        return None
 
 
 def _extract_client_name(source_text: str) -> str | None:

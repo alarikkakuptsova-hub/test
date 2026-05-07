@@ -114,6 +114,36 @@ def test_write_kp_date_creates_hierarchy_and_paints_column_e(monkeypatch):
     assert color == sheets.COLOR_WHITE
 
 
+def test_write_kp_date_returns_existing_request_row(monkeypatch):
+    calls = []
+    sheet_meta = {"sheets": [{"properties": {"title": sheets.SHEET_NAME, "sheetId": 355444694}}]}
+
+    class ValuesWithRequest(DummyValuesApi):
+        def get(self, **kwargs):
+            return DummyExecutable({"values": [[""], [""], ["123"]]}, self.sink, ("values_get", kwargs))
+
+    class SpreadsheetsWithRequest(DummySpreadsheetsApi):
+        def values(self):
+            return ValuesWithRequest(self.sink)
+
+    class ServiceWithRequest(DummyService):
+        def __init__(self, sink):
+            self.api = SpreadsheetsWithRequest(sink, sheet_meta)
+
+    monkeypatch.setattr(sheets, "_sheet_id", None)
+    monkeypatch.setattr(sheets, "get_service", lambda: ServiceWithRequest(calls))
+
+    row = sheets._write_kp_date_sync(
+        "Р–Рљ РўРµСЃС‚",
+        "РћРћРћ Р РѕРјР°С€РєР°",
+        "Р‘Р°Р»РєРѕРЅС‹ / РѕРіСЂР°Р¶РґРµРЅРёСЏ",
+        request_id=123,
+    )
+
+    assert row == 3
+    assert [item[0] for item in calls] == ["get", "values_get"]
+
+
 def test_mark_done_sets_green(monkeypatch):
     calls = []
     sheet_meta = {"sheets": [{"properties": {"title": sheets.SHEET_NAME, "sheetId": 355444694}}]}

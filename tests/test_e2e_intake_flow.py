@@ -1,0 +1,97 @@
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+
+from bot import db
+from bot.handlers import intake
+
+
+class DummyState:
+    def __init__(self):
+        self.data = {}
+        self.state = None
+
+    async def update_data(self, **kwargs):
+        self.data.update(kwargs)
+
+    async def get_data(self):
+        return dict(self.data)
+
+    async def set_state(self, value):
+        self.state = value
+
+    async def clear(self):
+        self.data.clear()
+        self.state = None
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def initialized_db():
+    await db.init_memory()
+    yield
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_e2e_text_to_offer_with_mocked_external_writes(monkeypatch):
+    state = DummyState()
+    calls = []
+
+    monkeypatch.setattr(intake.contacts, "search_contact", lambda name: _async_value(None))
+    monkeypatch.setattr(intake.contacts, "create_contact", lambda name, phone: _async_value(101))
+    monkeypatch.setattr(
+        intake.excel,
+        "check_excel_available",
+        lambda product_type: intake.excel.ExcelAvailability(True),
+    )
+
+    async def fake_fill_and_export(product_type, params, drawing_path, output_pdf, order_meta):
+        calls.append(("excel", product_type, dict(params), dict(order_meta)))
+        Path(output_pdf).parent.mkdir(parents=True, exist_ok=True)
+        Path(output_pdf).write_bytes(b"%PDF-1.4 test")
+
+    async def fake_write_kp_date(object_name, contact_name, product_type, params, delivery_city, request_id=None):
+        calls.append(("sheets", object_name, contact_name, product_type, dict(params), delivery_city, request_id))
+        return 12
+
+    async def fake_create_card(product_type, contact_name, object_name, params):
+        calls.append(("yougile_card", product_type, contact_name, object_name, dict(params)))
+        return "task-123"
+
+    async def fake_attach_offer_pdf(task_id, pdf_path):
+        calls.append(("yougile_pdf", task_id, Path(pdf_path).name))
+        return "https://example.test/kp.pdf"
+
+    monkeypatch.setattr(intake.excel, "fill_and_export", fake_fill_and_export)
+    monkeypatch.setattr(intake.sheets, "write_kp_date", fake_write_kp_date)
+    monkeypatch.setattr(intake.yougile, "create_card", fake_create_card)
+    monkeypatch.setattr(intake.yougile, "attach_offer_pdf", fake_attach_offer_pdf)
+
+    text = (
+        "Тип продукта: Короба кондиционеров. Объект: ЖК Тест. "
+        "Клиент: ООО Ромашка. Телефон: 79991234567. Количество: 2. "
+        "Желаемая дата поставки: 20.05.2026. Город поставки: Хабаровск. "
+        "Длина: 2000. Ширина: 800. Глубина: 600."
+    )
+
+    confirmation = await intake.start_intake_flow(5, text, state)
+    result = await intake.continue_after_params(5, state)
+    request_id = confirmation["summary"] and result["request_id"]
+    operations = await db.get_operation_log(request_id)
+
+    assert confirmation["status"] == "confirm_order"
+    assert result["status"] == "completed"
+    assert result["row"] == 12
+    assert result["yougile_task_id"] == "task-123"
+    assert [call[0] for call in calls] == ["excel", "sheets", "yougile_card", "yougile_pdf"]
+    assert [(item["stage"], item["status"]) for item in operations] == [
+        ("excel", "completed"),
+        ("sheets", "completed"),
+        ("yougile_card", "completed"),
+        ("yougile_pdf", "completed"),
+    ]
+
+
+async def _async_value(value):
+    return value

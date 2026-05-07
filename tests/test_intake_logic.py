@@ -5,6 +5,7 @@ import pytest_asyncio
 
 from bot import db
 from bot.handlers import intake
+from bot.products import registry
 from bot.states import IntakeForm
 
 
@@ -357,6 +358,46 @@ def test_render_missing_prompt_groups_multiple_questions():
     assert '\nОбъект: ЖК Пример\n' in prompt
 
 
+def test_llm_processing_text_mentions_queue_when_busy(monkeypatch):
+    status = type("Status", (), {"state": "queued", "estimate_minutes": 5})()
+    monkeypatch.setattr(intake.stt_llm_queue, "status_for_next_job", lambda: status)
+
+    text = intake._llm_processing_text()
+
+    assert "вы следующий" in text
+    assert "~5 мин" in text
+
+
+def test_should_confirm_policy_table():
+    product_config = registry.get_product(registry.PRODUCT_BALCONIES)
+
+    assert intake.should_confirm(
+        intake.llm.ExtractedField("20.05.2026", "regex", True),
+        "delivery_date",
+        product_config,
+    ) is False
+    assert intake.should_confirm(
+        intake.llm.ExtractedField("ООО Тест", "llm", True),
+        "client_name",
+        product_config,
+    ) is True
+    assert intake.should_confirm(
+        intake.llm.ExtractedField("Хабаровск", "llm", True),
+        "delivery_city",
+        product_config,
+    ) is False
+    assert intake.should_confirm(
+        intake.llm.ExtractedField(None, "regex", False, "missing"),
+        "delivery_city",
+        product_config,
+    ) is True
+    assert intake.should_confirm(
+        intake.llm.ExtractedField("Хабаровск", "default", True),
+        "delivery_city",
+        product_config,
+    ) is False
+
+
 @pytest.mark.asyncio
 async def test_partial_failure_offers_retry(monkeypatch):
     state = DummyState()
@@ -375,6 +416,11 @@ async def test_partial_failure_offers_retry(monkeypatch):
     )
     monkeypatch.setattr(intake.contacts, 'search_contact', lambda name: _async_value(None))
     monkeypatch.setattr(intake.contacts, 'create_contact', lambda name, phone: _async_value(9))
+    monkeypatch.setattr(
+        intake.excel,
+        'check_excel_available',
+        lambda product_type: intake.excel.ExcelAvailability(True),
+    )
 
     async def fail_excel(*args, **kwargs):
         raise RuntimeError('excel down')
@@ -382,10 +428,170 @@ async def test_partial_failure_offers_retry(monkeypatch):
     monkeypatch.setattr(intake.excel, 'fill_and_export', fail_excel)
 
     result = await intake.continue_after_params(5, state)
+    operations = await db.get_operation_log(1)
 
     assert result['status'] == 'error'
     assert result['error_type'] == 'excel'
     assert result['retry_action'] == intake.RETRY_BUTTON_TEXT
+    assert [(item['stage'], item['status']) for item in operations] == [('excel', 'failed')]
+
+
+@pytest.mark.asyncio
+async def test_run_step_reuses_completed_external_operation():
+    request_id = await db.create_request(user_id=5)
+    await db.log_operation(request_id, "yougile_card", "completed", external_id="task-123")
+    calls = []
+
+    async def create_card(*args):
+        calls.append(args)
+        return "task-new"
+
+    result = await intake._run_step(
+        5,
+        request_id,
+        "yougile",
+        create_card,
+        intake.llm.PRODUCT_BALCONIES,
+        "ООО Ромашка",
+        "ЖК Тест",
+        {},
+        operation_stage="yougile_card",
+    )
+    operations = await db.get_operation_log(request_id)
+
+    assert result == "task-123"
+    assert calls == []
+    assert [(item["stage"], item["status"], item["external_id"]) for item in operations] == [
+        ("yougile_card", "completed", "task-123"),
+        ("yougile_card", "skipped", "task-123"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_continue_after_params_saves_draft_and_stops_on_excel_preflight(monkeypatch):
+    state = DummyState()
+    request_id = await db.create_request(user_id=5)
+    await state.update_data(
+        request_id=request_id,
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        params={'длина': '2000'},
+        client_name='ООО Ромашка',
+        client_phone='+79990000000',
+        object_name='ЖК Тест',
+        quantity=1,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+        defaults_confirmed=True,
+        drawing_path='data/temp/drawing.pdf',
+    )
+    contact_calls = []
+    monkeypatch.setattr(
+        intake.contacts,
+        'search_contact',
+        lambda name: contact_calls.append(name) or _async_value(None),
+    )
+    monkeypatch.setattr(
+        intake.excel,
+        'check_excel_available',
+        lambda product_type: intake.excel.ExcelAvailability(
+            False,
+            "excel_com_unavailable",
+            "xlwings is unavailable",
+        ),
+    )
+
+    result = await intake.continue_after_params(5, state)
+    draft = await db.get_request_draft(request_id)
+
+    assert result['status'] == 'error'
+    assert result['error_type'] == 'excel_com_unavailable'
+    assert contact_calls == []
+    assert draft is not None
+    assert draft['product_type'] == intake.llm.PRODUCT_BALCONIES
+    assert draft['params'] == {
+        'длина': '2000',
+        'высота_общая': intake.BALCONY_DEFAULT_HEIGHT,
+        'цвет': intake.BALCONY_DEFAULT_COLOR,
+        'количество': '1',
+    }
+    assert draft['order_meta']['client_name'] == 'ООО Ромашка'
+    assert draft['order_meta']['delivery_city'] == 'Хабаровск'
+
+
+@pytest.mark.asyncio
+async def test_dry_run_skips_external_writes(monkeypatch):
+    state = DummyState()
+    request_id = await db.create_request(user_id=5)
+    await state.update_data(
+        request_id=request_id,
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        params={'длина': '2000'},
+        client_name='ООО Ромашка',
+        client_phone='+79990000000',
+        object_name='ЖК Тест',
+        quantity=1,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+        defaults_confirmed=True,
+        drawing_path=None,
+        dry_run=True,
+    )
+    monkeypatch.setattr(intake.contacts, 'search_contact', lambda name: (_ for _ in ()).throw(AssertionError("contacts should not be called")))
+    monkeypatch.setattr(intake.excel, 'check_excel_available', lambda product_type: (_ for _ in ()).throw(AssertionError("excel should not be called")))
+
+    result = await intake.continue_after_params(5, state)
+    operations = await db.get_operation_log(request_id)
+    draft = await db.get_request_draft(request_id)
+
+    assert result['status'] == 'dry_run_completed'
+    assert result['product_type'] == intake.llm.PRODUCT_BALCONIES
+    assert operations == []
+    assert draft is not None
+    assert draft['status'] == 'completed'
+
+
+@pytest.mark.asyncio
+async def test_resume_draft_restores_state_and_continues(monkeypatch):
+    state = DummyState()
+    request_id = await db.create_request(user_id=5)
+    await db.save_request_draft(
+        request_id=request_id,
+        user_id=5,
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        params={
+            'длина': '2000',
+            'высота_общая': intake.BALCONY_DEFAULT_HEIGHT,
+            'цвет': intake.BALCONY_DEFAULT_COLOR,
+            'количество': '1',
+        },
+        order_meta={
+            'object_name': 'ЖК Тест',
+            'client_name': 'ООО Ромашка',
+            'client_phone': '+79990000000',
+            'quantity': 1,
+            'delivery_date': '20.05.2026',
+            'delivery_city': 'Хабаровск',
+        },
+    )
+    monkeypatch.setattr(intake.contacts, 'search_contact', lambda name: _async_value({'id': 9}))
+    monkeypatch.setattr(
+        intake.excel,
+        'check_excel_available',
+        lambda product_type: intake.excel.ExcelAvailability(True),
+    )
+    monkeypatch.setattr(intake.excel, 'fill_and_export', lambda *args: _async_value(None))
+    monkeypatch.setattr(intake.sheets, 'write_kp_date', lambda *args: _async_value(12))
+    monkeypatch.setattr(intake.yougile, 'create_card', lambda *args: _async_value('task-123'))
+    monkeypatch.setattr(intake.yougile, 'attach_offer_pdf', lambda *args: _async_value('https://example.test/kp.pdf'))
+
+    result = await intake.resume_draft(5, state, request_id=request_id)
+    draft = await db.get_request_draft(request_id)
+
+    assert result['status'] == 'completed'
+    assert result['row'] == 12
+    assert result['yougile_task_id'] == 'task-123'
+    assert draft is not None
+    assert draft['status'] == 'completed'
 
 
 def test_build_excel_params_for_balconies_applies_defaults_and_quantity():

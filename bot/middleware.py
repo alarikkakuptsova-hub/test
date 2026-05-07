@@ -11,6 +11,13 @@ from bot.config import config
 TTL_SECONDS = 1800
 ACCESS_DENIED_TEXT = "Нет доступа."
 TTL_EXPIRED_TEXT = "Время ожидания истекло, заявка отменена. Начните снова."
+ERROR_CATEGORY_LABELS = {
+    "llm": "LLM",
+    "excel": "Excel",
+    "sheets": "Sheets",
+    "yougile": "YouGile",
+    "unknown": "Unknown",
+}
 
 
 class WhitelistMiddleware(BaseMiddleware):
@@ -71,3 +78,20 @@ async def _answer_event(event: Any, text: str) -> None:
 
     if getattr(event, "message", None) is not None and hasattr(event.message, "answer"):
         await event.message.answer(text)
+
+
+def classify_error_type(error_type: str | None) -> str:
+    normalized = (error_type or "").casefold()
+    if normalized.startswith("llm") or "ollama" in normalized:
+        return "llm"
+    if normalized.startswith("excel") or "xlwings" in normalized or "com" in normalized:
+        return "excel"
+    if normalized.startswith("sheets") or "google" in normalized:
+        return "sheets"
+    if normalized.startswith("yougile"):
+        return "yougile"
+    return "unknown"
+
+
+def error_category_label(error_type: str | None) -> str:
+    return ERROR_CATEGORY_LABELS[classify_error_type(error_type)]

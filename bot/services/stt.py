@@ -6,7 +6,7 @@ import logging
 from faster_whisper import WhisperModel
 
 from bot.config import config
-from bot.locks import stt_llm_lock
+from bot.locks import stt_llm_queue
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +18,7 @@ except Exception as exc:  # pragma: no cover - depends on local model availabili
 
 
 async def transcribe(audio_path: str) -> str:
-    async with stt_llm_lock:
+    async with stt_llm_queue.job():
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, _transcribe_sync, audio_path)
 

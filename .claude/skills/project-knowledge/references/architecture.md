@@ -10,7 +10,7 @@ Technical architecture overview for the current bot implementation.
 
 - **Telegram Bot:** Python + aiogram 3.x with FSM
 - **STT:** faster-whisper
-- **LLM:** Qwen2.5:7b via Ollama
+- **LLM:** Ollama model from `OLLAMA_MODEL` (`qwen2.5:7b` by default)
 - **Excel automation:** xlwings (COM, Windows only)
 - **PDF drawing conversion:** PyMuPDF
 - **Local database:** SQLite
@@ -33,6 +33,8 @@ Technical architecture overview for the current bot implementation.
 
 ```text
 bot/
+  products/
+    registry.py
   handlers/
     intake.py
     digest.py
@@ -64,7 +66,8 @@ docs/
 
 1. Employee sends text, voice, or a drawing.
 2. Voice goes through STT.
-3. LLM + deterministic pre-parse extract:
+3. Deterministic extraction runs first and records `ExtractedField(value, source, validated, reason)`.
+4. LLM fills missing/unclear values and must not overwrite deterministic values already found:
    - product type
    - params
    - object name
@@ -73,15 +76,58 @@ docs/
    - quantity
    - desired delivery date
    - delivery city
-4. If fields are missing, the bot asks for them in one grouped follow-up.
-5. Manager answers with one text or voice message.
-6. Bot shows one confirmation screen for all products.
-7. For balconies, bot additionally shows default height/color confirmation.
-8. Before calculation, bot synchronizes the local calculator file from YouGile if a newer one exists there.
-9. Excel calculator is filled, drawing is inserted, KPI PDF is exported.
-10. Google Sheets is updated.
-11. YouGile card is created and receives KPI + drawing attachments.
-12. KPI is delivered back to the manager in Telegram.
+5. If fields are missing, the bot asks for them in one grouped follow-up.
+6. Manager answers with one text or voice message.
+7. Bot shows one confirmation screen for all products.
+8. For balconies, bot additionally shows default height/color confirmation.
+9. Before calculation, bot saves a SQLite draft and runs Excel preflight:
+   - calculator file exists
+   - calculator file is not locked
+   - Excel COM can start
+10. Bot synchronizes the local calculator file from YouGile if a newer one exists there.
+11. Excel calculator is filled, drawing is inserted, KPI PDF is exported.
+12. Google Sheets is updated.
+13. YouGile card is created and receives KPI + drawing attachments.
+14. KPI is delivered back to the manager in Telegram.
+
+---
+
+## Product registry
+
+`bot/products/registry.py` is the product-contract source of truth.
+
+Each `ProductConfig` contains:
+- stable `product_id`
+- canonical `display_name`
+- `version`
+- current aliases and historical names
+- product-required params
+- Excel param map and delivery-city cell
+- YouGile column
+- calculator filename and YouGile calculator-card titles
+- defaults
+- critical fields for confirmation policy
+
+Legacy names are mapped through `HISTORICAL_PRODUCT_NAMES`; new output should use canonical `display_name`.
+
+---
+
+## Request resilience and observability
+
+Every intake request gets a SQLite `request_id`.
+
+SQLite tables:
+- `requests` — request lifecycle
+- `request_drafts` — validated params/order metadata saved before Excel
+- `operation_log` — append-only external-operation log with `request_id`, `stage`, `status`, `external_id`
+- `failures` — user-visible failures for admin recovery
+
+Structured JSON logs are emitted through `bot.structured_logs` for LLM, Excel, Sheets, and YouGile stages.
+
+External writes are idempotent by `request_id`:
+- `sheets` checks the request-id column before inserting a product row and returns the existing row when found.
+- `yougile_card`, `yougile_pdf`, and `yougile_drawing` are tracked as separate operation stages so retry can reuse the task id or uploaded-file result without repeating earlier writes.
+- `excel` can be reused only when the exported PDF still exists locally; otherwise the calculator step runs again.
 
 ---
 
@@ -127,6 +173,8 @@ Important columns:
   - `Запрос логистам на доставку`
   - `Отгрузка УПД`
 
+Column `D` stores the internal `request_id` for idempotent bot retries.
+
 Colors:
 - gray — planned
 - red — priority
@@ -148,6 +196,9 @@ Delivery:
 - scheduled morning digest at 09:00: overdue tasks and tasks for today
 - manual admin command `/digest`: same as morning digest
 - scheduled evening digest at 18:00: tasks marked done today
+- admin command `/stats [days]`: SQLite business summary for recent requests and KP output
+- admin command `/dryrun <request text>`: runs intake extraction/FSM validation without Excel, Sheets, or YouGile writes
+- command `/resume [request_id]`: restores an unfinished SQLite draft into FSM state and continues remaining external steps via `operation_log`
 
 Actions:
 - `Выполнено`

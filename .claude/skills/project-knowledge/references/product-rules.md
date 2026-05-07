@@ -6,6 +6,8 @@ Business rules for intake, calculator selection, KPI generation, Sheets, and You
 
 ## Common Rules For All Products
 
+Product contracts live in `bot/products/registry.py`. Update that registry first when product aliases, required params, defaults, Excel cells, YouGile columns, calculator filenames, or calculator-card titles change.
+
 1. For every supported product, the bot must collect these common business fields:
    - object name
    - client name / company name
@@ -44,6 +46,8 @@ Business rules for intake, calculator selection, KPI generation, Sheets, and You
    - prefer file date
    - if file date is unavailable, use task update date
    - if the YouGile version is newer, replace the local file
+14. Before Excel starts, the bot must save a SQLite draft and run Excel preflight. If preflight fails, managers can retry without re-entering all request data.
+15. Critical fields (`client_name`, `delivery_date`) are confirmed when they come only from LLM. Regex/user/default validated values do not need extra confirmation.
 
 ---
 
@@ -80,6 +84,9 @@ Source: `Правила рассчета для балконов.txt`
 13. Delivery city for balconies is written to:
    - `Балконы!B1`
 
+Historical names:
+- `Балконы / ограждения`
+
 ---
 
 ## Ограждения для незадымляемых переходов
@@ -108,6 +115,9 @@ Source: `Правила рассчета для балконов.txt`
    - `86808840-3106-4634-a46b-97d3ca168940`
 8. Google Sheets keeps the actual product name:
    - `Ограждения для незадымляемых переходов`
+
+Historical names:
+- `Незадымляемые переходы`
 
 ---
 

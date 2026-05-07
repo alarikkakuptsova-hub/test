@@ -8,6 +8,8 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from bot import db
 from bot.config import config
+from bot.middleware import error_category_label
+from bot.services import reporting
 
 router = Router()
 
@@ -86,6 +88,40 @@ async def handle_recover(message: Message, bot: Bot) -> dict[str, object]:
     return {"status": "recovered", "count": len(notified_users), "failures": recovered}
 
 
+@router.message(Command("errors"))
+async def handle_errors(message: Message) -> dict[str, object]:
+    if not await _ensure_admin(message):
+        return {"status": "denied"}
+
+    since = datetime.now() - timedelta(hours=24)
+    rows = await db.get_failure_summary(since)
+    if not rows:
+        await message.answer("Ошибок за последние 24 часа нет")
+        return {"status": "empty", "count": 0}
+
+    grouped: dict[str, int] = {}
+    for row in rows:
+        label = error_category_label(row.get("error_type"))
+        grouped[label] = grouped.get(label, 0) + int(row["count"])
+
+    lines = ["Ошибки за последние 24 часа:"]
+    for label, count in sorted(grouped.items(), key=lambda item: (-item[1], item[0])):
+        lines.append(f"- {label}: {count}")
+    await message.answer("\n".join(lines))
+    return {"status": "listed", "count": sum(grouped.values()), "categories": grouped}
+
+
+@router.message(Command("stats"))
+async def handle_stats(message: Message) -> dict[str, object]:
+    if not await _ensure_admin(message):
+        return {"status": "denied"}
+
+    days = _parse_stats_days(message.text or "")
+    text = await reporting.generate_stats(days)
+    await message.answer(text)
+    return {"status": "sent", "days": days}
+
+
 @router.message(Command("getaccess"))
 async def handle_getaccess(message: Message) -> dict[str, object]:
     user = message.from_user
@@ -135,3 +171,14 @@ async def _ensure_admin(message) -> bool:
         await message.answer(ACCESS_DENIED_TEXT)
         return False
     return True
+
+
+def _parse_stats_days(text: str) -> int:
+    parts = text.split()
+    if len(parts) < 2:
+        return 7
+    try:
+        days = int(parts[1])
+    except ValueError:
+        return 7
+    return min(max(days, 1), 90)

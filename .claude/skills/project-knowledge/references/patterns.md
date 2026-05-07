@@ -11,7 +11,16 @@ For universal coding standards, see `~/.claude/skills/code-writing/references/un
 All multi-step flows (order intake, date selection, digest rescheduling) use aiogram FSM states. State classes live in `bot/states.py`. Handlers register against specific states to avoid message collisions between concurrent users.
 
 ### Sequential STT → LLM execution
-faster-whisper and Ollama must NOT run simultaneously — 8 GB RAM constraint. Use an asyncio lock or a task queue to serialize heavy inference calls across users.
+faster-whisper and Ollama must NOT run simultaneously — 8 GB RAM constraint. Use `bot.locks.stt_llm_queue` to serialize heavy inference calls across users. `stt_llm_lock` remains an alias to the queue lock for compatibility.
+
+Managers should see a queue-aware message when another inference job is already processing.
+
+### Product contracts
+Do not duplicate product metadata across services. Product aliases, required params, Excel cell maps, defaults, YouGile columns, calculator filenames, and calculator-card titles live in `bot/products/registry.py`.
+
+`llm.py`, `excel.py`, and `yougile.py` should import product maps from the registry.
+
+For new products, follow `.claude/agents/add-product/AGENT.md`: interview for the full `ProductConfig`, add fixtures for every required param, run `python scripts/llm_quality.py`, then update project knowledge.
 
 ### Excel COM is blocking
 xlwings COM calls are synchronous and blocking. Run them in `asyncio.get_event_loop().run_in_executor(None, ...)` to avoid blocking the bot event loop.
@@ -31,7 +40,18 @@ Cell background colors carry business meaning — never set them arbitrarily:
 Common business fields are stored as **dedicated FSM state keys**, not inside the `params` dict: `object_name`, `client_name`, `client_phone`, `quantity`, `delivery_date`, and `delivery_city`. All product-specific calculator parameters go into `params`. `PARAM_QUESTION` dict in `bot/handlers/intake.py` maps these field names to human-readable follow-up questions; `_question_for()` falls back to the raw field name if missing.
 
 ### YouGile column routing
-Product type → column UUID mapping is static config (loaded from env or a config dict), not discovered at runtime. See `old/project-brief.md` for all UUIDs.
+Product type → column UUID mapping is static product config in `bot/products/registry.py`, not discovered at runtime.
+
+### Extraction policy
+Deterministic extraction runs before LLM and returns `ExtractedField` values with source/reason metadata. LLM should fill only missing fields and must not overwrite deterministic values. Confirmation decisions go through `should_confirm(field, field_name, product_config)`.
+
+### Request checkpoints
+Before Excel starts, save a SQLite draft with validated params and order metadata. External writes append to `operation_log`; do not overwrite prior attempts.
+
+Retries must reuse completed external operations:
+- Sheets receives `request_id`, looks for an existing row, and returns it instead of inserting a duplicate.
+- YouGile card creation and file attachments use separate operation stages: `yougile_card`, `yougile_pdf`, `yougile_drawing`.
+- Excel completion is reused only while the exported PDF path still exists.
 
 ---
 
@@ -60,6 +80,10 @@ Product type → column UUID mapping is static config (loaded from env or a conf
 
 - **Framework:** pytest + pytest-asyncio
 - **Run:** `pytest tests/`
+- **Quality gate:** `python scripts/pre_deploy_qa.py`
+- **LLM/product gate:** `python scripts/llm_quality.py`
+- **Local model comparison:** `python scripts/local_model_quality.py <ollama-model>`
+- **LLM/product agent:** `.claude/agents/llm-quality/AGENT.md`
 - **No test DB:** contacts.db replaced with in-memory SQLite in tests (`sqlite:///:memory:`)
 - **No real Excel in tests:** xlwings calls mocked; test only the parameter-mapping logic
 - **No real Sheets/YouGile in tests:** HTTP calls mocked with `aioresponses`
@@ -118,6 +142,18 @@ Rows without a task date are not listed in Telegram. Missing dates are assigned 
 ### Evening digest logic
 
 At 18:00 on weekdays the bot sends a digest of tasks marked green with today's date. This answers "what was done today" from the same planning sheet.
+
+### Admin stats
+
+`/stats [days]` renders a quick SQLite-backed business summary: total requests, KP created, errors, cancellations, top products, top managers, and known conversion gap. It does not call Sheets for conversion yet; the response explicitly says when conversion data is unavailable.
+
+### Dry-run intake
+
+`/dryrun <request text>` is admin-only. It runs LLM extraction, FSM validation, defaults, and summary rendering, then saves/completes a local draft without calling contacts, Excel, Sheets, or YouGile. Use it to test new product contracts and extraction fixtures without external side effects.
+
+### Resume intake
+
+`/resume [request_id]` restores an unfinished SQLite draft for the user into FSM state and calls `continue_after_params()`. Completed external operations are reused from `operation_log`, so retries should continue the remaining tail instead of duplicating Sheets rows or YouGile artifacts.
 
 ### YouGile card format
 

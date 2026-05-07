@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from bot import db
-from bot.middleware import FSMTTLMiddleware, WhitelistMiddleware
+from bot.middleware import FSMTTLMiddleware, WhitelistMiddleware, classify_error_type, error_category_label
 
 
 class DummyMessage:
@@ -99,6 +99,16 @@ async def test_ttl_expired(monkeypatch):
     assert state.cleared is True
     assert updates == [(42, "cancelled_timeout")]
     assert event.answers == ["Время ожидания истекло, заявка отменена. Начните снова."]
+
+
+def test_error_type_classification_groups_specific_failures():
+    assert classify_error_type("excel_com_unavailable") == "excel"
+    assert classify_error_type("excel_calculator_missing") == "excel"
+    assert classify_error_type("llm") == "llm"
+    assert classify_error_type("sheets") == "sheets"
+    assert classify_error_type("yougile") == "yougile"
+    assert classify_error_type("something_else") == "unknown"
+    assert error_category_label("excel_com_unavailable") == "Excel"
 
 
 async def _async_value(value):

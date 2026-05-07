@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import pytest_asyncio
 
 from bot import db
 from bot.handlers import admin, reports
@@ -38,9 +39,15 @@ class FakeCallback:
         self.bot = SimpleNamespace(send_message=AsyncMock())
 
 
+@pytest_asyncio.fixture(autouse=True)
+async def initialized_db():
+    await db.init_memory()
+    yield
+    await db.close()
+
+
 @pytest.mark.asyncio
 async def test_approve_callback_adds_user_remove_callback_removes_user() -> None:
-    await db.init_memory()
     admin._pending[777] = "Тест"
 
     approve_cb = FakeCallback(123456789, "access:approve:777")
@@ -60,7 +67,6 @@ async def test_approve_callback_adds_user_remove_callback_removes_user() -> None
 
 @pytest.mark.asyncio
 async def test_recover_notifies_users() -> None:
-    await db.init_memory()
     request_id = await db.create_request(user_id=111, status="error", error_type="excel")
     failure_id = await db.log_failure(user_id=111, request_id=request_id, error_type="excel")
 
@@ -79,14 +85,48 @@ async def test_recover_notifies_users() -> None:
 
 
 @pytest.mark.asyncio
+async def test_errors_command_groups_categories() -> None:
+    await db.log_failure(user_id=111, request_id=None, error_type="excel_com_unavailable")
+    await db.log_failure(user_id=112, request_id=None, error_type="excel")
+    await db.log_failure(user_id=113, request_id=None, error_type="yougile")
+    message = FakeMessage(123456789, "/errors")
+
+    result = await admin.handle_errors(message)
+
+    assert result["status"] == "listed"
+    assert result["count"] == 3
+    assert result["categories"] == {"Excel": 2, "YouGile": 1}
+    text = message.answer.await_args.args[0]
+    assert "- Excel: 2" in text
+    assert "- YouGile: 1" in text
+
+
+@pytest.mark.asyncio
+async def test_stats_command_sends_business_summary() -> None:
+    await db.create_request(user_id=111, product_type="Р РµРµС‡РЅС‹Рµ С„Р°СЃР°РґС‹", status="completed")
+    await db.create_request(user_id=111, product_type="Р РµРµС‡РЅС‹Рµ С„Р°СЃР°РґС‹", status="completed")
+    await db.create_request(user_id=112, product_type="РљРѕСЂРѕР±Р° РєРѕРЅРґРёС†РёРѕРЅРµСЂРѕРІ", status="error", error_type="excel")
+    message = FakeMessage(123456789, "/stats 14")
+
+    result = await admin.handle_stats(message)
+
+    assert result == {"status": "sent", "days": 14}
+    text = message.answer.await_args.args[0]
+    assert "Заявок всего: 3" in text
+    assert "КП создано: 2" in text
+    assert "- Р РµРµС‡РЅС‹Рµ С„Р°СЃР°РґС‹: 2" in text
+    assert "- 111: 2" in text
+
+
+@pytest.mark.asyncio
 async def test_non_admin_is_denied() -> None:
-    await db.init_memory()
     bot = SimpleNamespace(send_message=AsyncMock())
     messages = [
         FakeMessage(999, "/removeuser 100"),
         FakeMessage(999, "/listusers"),
         FakeMessage(999, "/recover"),
         FakeMessage(999, "/report"),
+        FakeMessage(999, "/stats"),
     ]
 
     results = [
@@ -94,9 +134,10 @@ async def test_non_admin_is_denied() -> None:
         await admin.handle_listusers(messages[1]),
         await admin.handle_recover(messages[2], bot),
         await reports.handle_report(messages[3]),
+        await admin.handle_stats(messages[4]),
     ]
 
-    assert [item["status"] for item in results] == ["denied"] * 4
+    assert [item["status"] for item in results] == ["denied"] * 5
     for message in messages:
         message.answer.assert_awaited_once_with(admin.ACCESS_DENIED_TEXT)
     assert await db.get_all_users() == []
@@ -105,7 +146,6 @@ async def test_non_admin_is_denied() -> None:
 
 @pytest.mark.asyncio
 async def test_listusers_formats_all_users() -> None:
-    await db.init_memory()
     await db.add_user(200, "Иванова А.")
     await db.add_user(100, "Петров С.")
     message = FakeMessage(123456789, "/listusers")
@@ -174,7 +214,6 @@ async def test_report_custom_invalid_dates(monkeypatch: pytest.MonkeyPatch) -> N
 
 @pytest.mark.asyncio
 async def test_report_custom_valid_dates_sends_report(monkeypatch: pytest.MonkeyPatch) -> None:
-    await db.init_memory()
     message = FakeMessage(123456789, "01.04.2026 30.04.2026")
     state = FakeState()
     generate_report = AsyncMock(return_value="report body")

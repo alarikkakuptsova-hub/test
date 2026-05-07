@@ -10,6 +10,12 @@
             "prompt": "PostToolUse hook fired. Input JSON: $ARGUMENTS\n\nStep 1: Extract tool_input.file_path from the JSON.\nStep 2: If the path does NOT end in '.py', output 'Skipping: not a Python file' and stop immediately.\nStep 3: If it IS a .py file, read the file and do a concise code review:\n- Obvious bugs or logic errors\n- Security issues (OWASP basics: injection, insecure data handling, hardcoded secrets)\n- Adherence to project patterns in .claude/skills/project-knowledge/references/patterns.md (FSM usage, async/executor for blocking calls, Google Sheets color rules)\nOutput: bullet list of actionable issues (3-5 max), or 'LGTM' if clean.",
             "timeout": 60,
             "statusMessage": "Code review in progress..."
+          },
+          {
+            "type": "agent",
+            "prompt": "Documentation hook fired. Input JSON: $ARGUMENTS\n\nStep 1: Extract tool_input.file_path from the JSON.\nStep 2: Continue only if the path is inside bot/products/ OR ends with one of: bot/services/llm.py, bot/handlers/intake.py, bot/services/excel.py, bot/services/yougile.py. Otherwise output 'Skipping: not product-significant' and stop.\nStep 3: Inspect the change and identify which project-knowledge references may need updates:\n- .claude/skills/project-knowledge/references/product-rules.md for product contracts, aliases, required params, Excel cells, YouGile columns, calculator titles/files\n- .claude/skills/project-knowledge/references/architecture.md for pipeline, registry, request_id, resilience, structured logs\n- .claude/skills/project-knowledge/references/patterns.md for reusable coding patterns\nStep 4: Output a concise checklist of exact sections to review/update. If product contracts changed, include 'REVIEW REQUIRED: product contracts changed'. Do not rewrite unrelated docs.",
+            "timeout": 60,
+            "statusMessage": "Documentation review in progress..."
           }
         ]
       }

@@ -40,6 +40,19 @@ def test_build_catalog_hint_lists_products_with_param_names():
     assert f"- {llm.PRODUCT_AC_BOXES} (params: длина, ширина, глубина)" in catalog
 
 
+def test_build_prompt_tells_llm_to_fill_only_missing_when_product_known():
+    prompt = llm._build_prompt(
+        "Тип продукта: Балконы / ограждения. Длина: 2000. Количество: 5.",
+        llm.PRODUCT_BALCONIES,
+    )
+
+    assert "Детерминированный парсер уже нашёл эти значения" in prompt
+    assert '"product_type": "Ограждения для застеклённых лоджий"' in prompt
+    assert '"длина": "2000"' in prompt
+    assert "Заполняй через LLM только отсутствующие поля" in prompt
+    assert "client_name" in prompt
+
+
 def test_parse_response_normalizes_alias_keys_and_fills_fields_from_text():
     raw = '{"product_type": null, "params": {"length": "2000", "height": "1200", "material": "черный металл"}, "missing": []}'
     text = (
@@ -96,6 +109,37 @@ def test_extract_delivery_city_from_labeled_text():
 def test_extract_delivery_city_without_colon():
     assert llm._extract_delivery_city("Город Иркутск") == "Иркутск"
     assert llm._extract_delivery_city("Город поставки Иркутск") == "Иркутск"
+
+
+def test_deterministic_extract_returns_extracted_fields_with_sources():
+    fields = llm.deterministic_extract(
+        "Тип продукта: Балконы / ограждения. Клиент: ООО Тест. "
+        "Дата поставки: 20.05.2026. Город поставки: Хабаровск. Длина: 2000."
+    )
+
+    assert fields["product_type"] == llm.ExtractedField(
+        value=llm.PRODUCT_BALCONIES,
+        source="regex",
+        validated=True,
+    )
+    assert fields["client_name"].source == "regex"
+    assert fields["client_name"].validated is True
+    assert fields["params.длина"].value == "2000"
+    assert fields["delivery_city"].value == "Хабаровск"
+
+
+def test_deterministic_extract_marks_missing_and_invalid_fields():
+    fields = llm.deterministic_extract("Дата поставки: 32.13.2026")
+
+    assert fields["client_name"] == llm.ExtractedField(
+        value=None,
+        source="regex",
+        validated=False,
+        reason="missing",
+    )
+    assert fields["delivery_date"].value == "32.13.2026"
+    assert fields["delivery_date"].validated is False
+    assert fields["delivery_date"].reason == "invalid_format"
 
 
 def test_pre_extract_from_text_returns_complete_structured_request():

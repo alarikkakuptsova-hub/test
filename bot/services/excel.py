@@ -3,6 +3,7 @@
 import asyncio
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,9 @@ except Exception:  # pragma: no cover - depends on local PyMuPDF installation
 
 from bot.config import config
 from bot.locks import excel_lock
-from bot.services.llm import (
+from bot.products.registry import (
+    CALCULATOR_FILES,
+    DELIVERY_CITY_CELLS,
     PARAM_MAP,
     PRODUCT_AC_BOXES,
     PRODUCT_BALCONIES,
@@ -27,14 +30,6 @@ from bot.services.llm import (
     PRODUCT_REECHED_FACADES,
     PRODUCT_SMOKE_PASSAGES,
 )
-
-CALCULATOR_FILES: dict[str, str] = {
-    PRODUCT_BALCONIES: "Калькуляция_балконные_ограждения_для застекленных лоджий+ЧМ+_КП_новое 2026.xlsx",
-    PRODUCT_SMOKE_PASSAGES: "Калькуляция_Незадымляемых  переходов +ЧМ+_КП_новое 2026 СТАНДАРТ.xlsx",
-    PRODUCT_REECHED_CEILINGS: "КАЛЬКУЛЯТОР потолки с рейкой Т-профиль РОЗНИЦА + КП АВтомат для клиентов тираж V5 Редактируемый.xlsx",
-    PRODUCT_REECHED_FACADES: "КАЛЬКУЛЯТОР фасады с рейкой Т-профиль РОЗНИЦА + КП АВтомат для клиентов тираж v3.xlsx",
-    PRODUCT_AC_BOXES: "Калькуляция короба кондиционеров +КП автомат с удлинителем.xlsx",
-}
 
 ORDER_META_CELLS: dict[str, tuple[str, str, str]] = {
     "client_name": ("КП", "B9", "C9"),
@@ -48,13 +43,40 @@ ORDER_META_LABELS: dict[str, str] = {
 
 TITLE_CELL = ("КП", "A6")
 TERMS_DELIVERY_FALLBACK_ROW = 70
-DELIVERY_CITY_CELLS: dict[str, tuple[str, str]] = {
-    PRODUCT_BALCONIES: ("Балконы", "B1"),
-    PRODUCT_SMOKE_PASSAGES: ("Балконы", "D1"),
-    PRODUCT_REECHED_CEILINGS: ("Потолки", "C2"),
-    PRODUCT_REECHED_FACADES: ("Фасады", "C2"),
-    PRODUCT_AC_BOXES: ("Короба", "B1"),
-}
+@dataclass(frozen=True)
+class ExcelAvailability:
+    available: bool
+    error_type: str | None = None
+    message: str | None = None
+    calculator_path: Path | None = None
+
+
+def check_excel_available(product_config: Any) -> ExcelAvailability:
+    product_type = _product_type_from_config(product_config)
+    try:
+        calculator_path = _resolve_calculator_path(product_type)
+    except ValueError as exc:
+        return ExcelAvailability(False, "excel_unknown_product", str(exc))
+    except FileNotFoundError as exc:
+        return ExcelAvailability(False, "excel_calculator_missing", str(exc))
+
+    lock_error = _calculator_lock_error(calculator_path)
+    if lock_error is not None:
+        return ExcelAvailability(False, "excel_calculator_locked", lock_error, calculator_path)
+
+    if xw is None:
+        return ExcelAvailability(
+            False,
+            "excel_com_unavailable",
+            "xlwings is unavailable. Install xlwings and Excel to use this service.",
+            calculator_path,
+        )
+
+    com_error = _excel_com_error()
+    if com_error is not None:
+        return ExcelAvailability(False, "excel_com_unavailable", com_error, calculator_path)
+
+    return ExcelAvailability(True, calculator_path=calculator_path)
 
 
 async def fill_and_export(
@@ -120,6 +142,36 @@ def _resolve_calculator_path(product_type: str) -> Path:
     if not calculator_path.exists():
         raise FileNotFoundError(f"Calculator file not found: {calculator_path}")
     return calculator_path
+
+
+def _product_type_from_config(product_config: Any) -> str:
+    if isinstance(product_config, str):
+        return product_config
+    for attr in ("display_name", "product_type", "product_id"):
+        value = getattr(product_config, attr, None)
+        if isinstance(value, str) and value:
+            return value
+    raise ValueError(f"Unknown product config: {product_config!r}")
+
+
+def _calculator_lock_error(calculator_path: Path) -> str | None:
+    try:
+        with calculator_path.open("r+b"):
+            return None
+    except PermissionError:
+        return f"Calculator file is locked or unavailable for writing: {calculator_path}"
+
+
+def _excel_com_error() -> str | None:
+    app = None
+    try:
+        app = xw.App(visible=False, add_book=False)
+        return None
+    except Exception as exc:  # pragma: no cover - depends on local Excel COM state
+        return f"Excel COM is unavailable: {exc}"
+    finally:
+        if app is not None:
+            app.quit()
 
 
 def _calculator_local_path(product_type: str) -> Path:

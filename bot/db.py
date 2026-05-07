@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -46,6 +47,30 @@ SCHEMA = (
         error_type TEXT NOT NULL,
         notified_at TEXT NOT NULL,
         recovered INTEGER NOT NULL DEFAULT 0
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS request_drafts (
+        request_id INTEGER PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        product_type TEXT NOT NULL,
+        params_json TEXT NOT NULL,
+        order_meta_json TEXT NOT NULL,
+        drawing_path TEXT,
+        status TEXT NOT NULL,
+        saved_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS operation_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        request_id INTEGER NOT NULL,
+        stage TEXT NOT NULL,
+        status TEXT NOT NULL,
+        external_id TEXT,
+        attempted_at TEXT NOT NULL,
+        completed_at TEXT
     )
     """,
 )
@@ -168,6 +193,166 @@ async def log_failure(user_id: int, request_id: int | None, error_type: str) -> 
     return int(cursor.lastrowid)
 
 
+async def save_request_draft(
+    request_id: int,
+    user_id: int,
+    product_type: str,
+    params: dict[str, Any],
+    order_meta: dict[str, Any],
+    drawing_path: str | None = None,
+    status: str = "draft",
+) -> None:
+    now = _utc_now()
+    await _execute(
+        """
+        INSERT INTO request_drafts (
+            request_id, user_id, product_type, params_json, order_meta_json,
+            drawing_path, status, saved_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(request_id) DO UPDATE SET
+            user_id = excluded.user_id,
+            product_type = excluded.product_type,
+            params_json = excluded.params_json,
+            order_meta_json = excluded.order_meta_json,
+            drawing_path = excluded.drawing_path,
+            status = excluded.status,
+            updated_at = excluded.updated_at
+        """,
+        (
+            request_id,
+            user_id,
+            product_type,
+            json.dumps(params, ensure_ascii=False, sort_keys=True),
+            json.dumps(order_meta, ensure_ascii=False, sort_keys=True),
+            drawing_path,
+            status,
+            now,
+            now,
+        ),
+    )
+
+
+async def get_request_draft(request_id: int) -> dict[str, Any] | None:
+    row = await _fetchone(
+        """
+        SELECT request_id, user_id, product_type, params_json, order_meta_json,
+               drawing_path, status, saved_at, updated_at
+        FROM request_drafts
+        WHERE request_id = ?
+        """,
+        (request_id,),
+    )
+    if row is None:
+        return None
+
+    draft = _row_to_dict(row)
+    draft["params"] = json.loads(draft.pop("params_json"))
+    draft["order_meta"] = json.loads(draft.pop("order_meta_json"))
+    return draft
+
+
+async def get_latest_request_draft(user_id: int) -> dict[str, Any] | None:
+    row = await _fetchone(
+        """
+        SELECT request_id, user_id, product_type, params_json, order_meta_json,
+               drawing_path, status, saved_at, updated_at
+        FROM request_drafts
+        WHERE user_id = ? AND status != 'completed'
+        ORDER BY updated_at DESC, request_id DESC
+        LIMIT 1
+        """,
+        (user_id,),
+    )
+    if row is None:
+        return None
+
+    draft = _row_to_dict(row)
+    draft["params"] = json.loads(draft.pop("params_json"))
+    draft["order_meta"] = json.loads(draft.pop("order_meta_json"))
+    return draft
+
+
+async def update_request_draft_status(request_id: int, status: str) -> None:
+    await _execute(
+        """
+        UPDATE request_drafts
+        SET status = ?, updated_at = ?
+        WHERE request_id = ?
+        """,
+        (status, _utc_now(), request_id),
+    )
+
+
+async def log_operation(
+    request_id: int,
+    stage: str,
+    status: str,
+    external_id: str | None = None,
+    attempted_at: str | None = None,
+    completed_at: str | None = None,
+) -> int:
+    now = _utc_now()
+    connection = await _get_connection()
+    cursor = await connection.execute(
+        """
+        INSERT INTO operation_log (
+            request_id, stage, status, external_id, attempted_at, completed_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            request_id,
+            stage,
+            status,
+            external_id,
+            attempted_at or now,
+            completed_at if completed_at is not None else (now if status == "completed" else None),
+        ),
+    )
+    await connection.commit()
+    return int(cursor.lastrowid)
+
+
+async def get_operation_log(request_id: int) -> list[dict[str, Any]]:
+    rows = await _fetchall(
+        """
+        SELECT id, request_id, stage, status, external_id, attempted_at, completed_at
+        FROM operation_log
+        WHERE request_id = ?
+        ORDER BY id
+        """,
+        (request_id,),
+    )
+    return [_row_to_dict(row) for row in rows]
+
+
+async def get_completed_operation_stages(request_id: int) -> set[str]:
+    rows = await _fetchall(
+        """
+        SELECT DISTINCT stage
+        FROM operation_log
+        WHERE request_id = ? AND status = 'completed'
+        """,
+        (request_id,),
+    )
+    return {str(row["stage"]) for row in rows}
+
+
+async def get_latest_completed_operation(request_id: int, stage: str) -> dict[str, Any] | None:
+    row = await _fetchone(
+        """
+        SELECT id, request_id, stage, status, external_id, attempted_at, completed_at
+        FROM operation_log
+        WHERE request_id = ? AND stage = ? AND status = 'completed'
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (request_id, stage),
+    )
+    return _row_to_dict(row) if row is not None else None
+
+
 async def get_unrecovered_failures(since: datetime) -> list[dict[str, Any]]:
     rows = await _fetchall(
         """
@@ -175,6 +360,20 @@ async def get_unrecovered_failures(since: datetime) -> list[dict[str, Any]]:
         FROM failures
         WHERE recovered = 0 AND notified_at >= ?
         ORDER BY notified_at
+        """,
+        (since.isoformat(),),
+    )
+    return [_row_to_dict(row) for row in rows]
+
+
+async def get_failure_summary(since: datetime) -> list[dict[str, Any]]:
+    rows = await _fetchall(
+        """
+        SELECT error_type, COUNT(*) AS count
+        FROM failures
+        WHERE notified_at >= ?
+        GROUP BY error_type
+        ORDER BY count DESC, error_type
         """,
         (since.isoformat(),),
     )

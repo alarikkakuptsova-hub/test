@@ -11,7 +11,10 @@ from typing import Any
 from urllib.parse import unquote, urljoin, urlparse
 
 from bot.config import config
-from bot.services.llm import (
+from bot.products.registry import (
+    CALCULATOR_CARD_TITLES,
+    COLUMN_MAP,
+    HISTORICAL_PRODUCT_NAMES,
     PRODUCT_AC_BOXES,
     PRODUCT_BALCONIES,
     PRODUCT_REECHED_CEILINGS,
@@ -19,30 +22,12 @@ from bot.services.llm import (
     PRODUCT_SMOKE_PASSAGES,
 )
 
-COLUMN_MAP = {
-    PRODUCT_REECHED_FACADES: "a4e0fe0c-a6cc-43f0-b0dd-1758e9c60d26",
-    PRODUCT_REECHED_CEILINGS: "8dff1230-29d0-4c15-84af-5ae2059419e8",
-    PRODUCT_BALCONIES: "86808840-3106-4634-a46b-97d3ca168940",
-    PRODUCT_AC_BOXES: "9cb0136b-aba1-4d4a-910c-4e9ab8ef0578",
-    PRODUCT_SMOKE_PASSAGES: "86808840-3106-4634-a46b-97d3ca168940",
-}
 MANAGER_BOARD_ID = "ec7be52f-4133-4e3a-9af0-ba8007afce85"
 MANAGER_COLUMN_ID = "34c221f0-7f56-46e8-a354-b911b6a4b202"  # Планирование задач
 CALCULATORS_COLUMN_ID = "04bf7880-997f-4c42-819e-92c9bb7824ab"
 YOUGILE_BASE_URL = "https://ru.yougile.com/api-v2"
 YOUGILE_WEB_BASE_URL = "https://ru.yougile.com"
 LEGACY_BALCONY_PRODUCT = "Балконы / ограждения"
-
-CALCULATOR_CARD_TITLES = {
-    PRODUCT_BALCONIES: (
-        "Калькуляция_балконные_ограждения_для застекленных лоджий",
-        "Балконные ограждения (застекленные лоджии)",
-    ),
-    PRODUCT_SMOKE_PASSAGES: ("Ограждения незадымляемых переходов КП + Спецка",),
-    PRODUCT_AC_BOXES: ("Короба кондиционеров + КП автомат",),
-    PRODUCT_REECHED_FACADES: ("Реечный фасад и профнастил +КП (для клиентов и менеджеров)",),
-    PRODUCT_REECHED_CEILINGS: ("Реечный потолок Т-профиль +КП (для клиентов и менеджеров)",),
-}
 
 _session: aiohttp.ClientSession | None = None
 logger = logging.getLogger(__name__)
@@ -207,9 +192,7 @@ def _build_description(contact_name: str, product_type: str, params: dict) -> st
 
 
 def _canonical_product_type(product_type: str) -> str:
-    if product_type == LEGACY_BALCONY_PRODUCT:
-        return PRODUCT_BALCONIES
-    return product_type
+    return HISTORICAL_PRODUCT_NAMES.get(product_type, product_type)
 
 
 async def _find_calculator_task(product_type: str) -> dict[str, Any]:

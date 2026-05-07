@@ -19,6 +19,7 @@ SHEET_NAME = "План МОП по СО (копия)"
 TASK_HEADER_ROW = 7
 TASK_START_COL = 4
 TASK_END_COL = 15
+REQUEST_ID_COL = 3
 STEP_COLUMN_MAP = {
     "КП": 4,
     "Счет+Договор": 5,
@@ -46,6 +47,7 @@ async def write_kp_date(
     product_type: str,
     params: dict | None = None,
     delivery_city: str | None = None,
+    request_id: int | str | None = None,
 ) -> int:
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
@@ -56,6 +58,7 @@ async def write_kp_date(
         product_type,
         params,
         delivery_city,
+        request_id,
     )
 
 
@@ -112,10 +115,16 @@ def _write_kp_date_sync(
     product_type: str,
     params: dict | None = None,
     delivery_city: str | None = None,
+    request_id: int | str | None = None,
 ) -> int:
     service = get_service()
     sheet_id = _get_sheet_id(service)
     today = _today_str()
+
+    if request_id is not None:
+        existing_row = _find_request_row(service, request_id)
+        if existing_row is not None:
+            return existing_row
 
     col_a = _get_col_a_with_format(service)
 
@@ -163,12 +172,32 @@ def _write_kp_date_sync(
     _write_cell(service, row=product_row - 1, col=0, value=product_desc)
     if delivery_city:
         _write_cell(service, row=product_row - 1, col=1, value=delivery_city)
+    if request_id is not None:
+        _write_cell(service, row=product_row - 1, col=REQUEST_ID_COL, value=str(request_id))
 
     # Write КП date in column E (index 4) — white cell
     _write_cell(service, row=product_row - 1, col=4, value=today)
     _paint_cell(service, row=product_row - 1, col=4, color=COLOR_WHITE)
 
     return product_row
+
+
+def _find_request_row(service: Any, request_id: int | str) -> int | None:
+    column = _column_letter(REQUEST_ID_COL + 1)
+    response = (
+        service.spreadsheets()
+        .values()
+        .get(
+            spreadsheetId=config.GOOGLE_SHEETS_ID,
+            range=f"{SHEET_NAME}!{column}:{column}",
+        )
+        .execute()
+    )
+    needle = str(request_id)
+    for index, row in enumerate(response.get("values", []), start=1):
+        if row and str(row[0]).strip() == needle:
+            return index
+    return None
 
 
 def _write_next_step_date_sync(row: int, col: int, date_str: str) -> None:

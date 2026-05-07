@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     GOOGLE_SHEETS_ID: str
     YOUGILE_API_KEY: str
     OLLAMA_BASE_URL: str = "http://localhost:11434"
+    OLLAMA_MODEL: str = "qwen2.5:7b"
     WHISPER_MODEL: str = "small"
     DIGEST_TIME: str = "09:00"
     CALCULATORS_DIR: str

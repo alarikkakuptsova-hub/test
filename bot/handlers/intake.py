@@ -22,9 +22,12 @@ from aiogram.types import (
 
 from bot import db
 from bot.config import config
+from bot.locks import stt_llm_queue
+from bot.products import registry
 from bot.services import contacts, excel, llm, sheets, stt, yougile
 from bot.services.reporting import parse_date_str
 from bot.states import IntakeForm
+from bot.structured_logs import elapsed_ms, log_event
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +60,29 @@ BALCONY_DEFAULT_COLOR = "9005"
 
 def _question_for(param_name: str) -> str:
     return PARAM_QUESTION.get(param_name, f"Укажите: {param_name}")
+
+
+def should_confirm(field: llm.ExtractedField, field_name: str, product_config: Any) -> bool:
+    if field.reason in {"ambiguous", "conflict"}:
+        return True
+    if not field.validated:
+        return True
+    if field.source in {"regex", "user"}:
+        return False
+    if field.source == "default":
+        return False
+    critical_fields = getattr(product_config, "critical_fields", frozenset())
+    return field.source == "llm" and field_name in critical_fields
+
+
+def _llm_processing_text() -> str:
+    status = stt_llm_queue.status_for_next_job()
+    if status.state == "queued":
+        return (
+            "⏳ Обрабатываю предыдущий запрос, вы следующий "
+            f"(~{status.estimate_minutes} мин)."
+        )
+    return LLM_PROCESSING_TEXT
 
 
 def _field_label(param_name: str) -> str:
@@ -172,6 +198,7 @@ def _build_order_meta(data: dict[str, Any]) -> dict[str, Any]:
         "object_name": data.get("object_name"),
         "client_name": data.get("client_name"),
         "client_phone": data.get("client_phone"),
+        "quantity": data.get("quantity"),
         "delivery_date": data.get("delivery_date"),
         "delivery_city": data.get("delivery_city"),
     }
@@ -306,9 +333,10 @@ async def _notify_admin(bot: Bot, text: str) -> None:
 
 def _build_excel_params(data: dict[str, Any]) -> dict[str, Any]:
     params = dict(data.get("params", {}))
+    product_config = _product_config_for_data(data)
+    for key, value in product_config.defaults.items():
+        params.setdefault(key, value)
     if _is_railing_flow(data):
-        params.setdefault("высота_общая", BALCONY_DEFAULT_HEIGHT)
-        params.setdefault("цвет", BALCONY_DEFAULT_COLOR)
         if data.get("quantity") is not None:
             params["количество"] = str(data["quantity"])
     return params
@@ -345,8 +373,9 @@ def _render_order_summary(data: dict[str, Any]) -> str:
 
 def _render_balcony_defaults_summary(data: dict[str, Any]) -> str:
     params = dict(data.get("params", {}))
-    height = params.get("высота_общая") or BALCONY_DEFAULT_HEIGHT
-    color = params.get("цвет") or BALCONY_DEFAULT_COLOR
+    product_config = _product_config_for_data(data)
+    height = params.get("высота_общая") or product_config.defaults.get("высота_общая", BALCONY_DEFAULT_HEIGHT)
+    color = params.get("цвет") or product_config.defaults.get("цвет", BALCONY_DEFAULT_COLOR)
     return (
         "Проверьте данные для расчёта:\n\n"
         f"Объект: {data.get('object_name')}\n"
@@ -388,17 +417,38 @@ async def _request_order_confirmation(state: FSMContext) -> dict[str, Any]:
     return {"status": "confirm_order", "summary": _render_order_summary(data)}
 
 
+def _product_config_for_data(data: dict[str, Any]) -> registry.ProductConfig:
+    product_type = data.get("product_type")
+    if isinstance(product_type, str):
+        try:
+            return registry.get_product(product_type)
+        except KeyError:
+            pass
+    return registry.get_product(llm.PRODUCT_BALCONIES)
+
+
 async def start_intake_flow(
     user_id: int,
     text: str,
     state: FSMContext,
     drawing_path: str | None = None,
     notify=None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     request_id = await db.create_request(user_id=user_id)
+    llm_started_at = time.perf_counter()
     try:
         extracted = await llm.extract_params(text, product_type=None)
     except Exception:
+        duration_ms = elapsed_ms(llm_started_at, time.perf_counter())
+        log_event(
+            request_id=request_id,
+            manager_id=user_id,
+            stage="llm",
+            result="failed",
+            duration_ms=duration_ms,
+            error_type="llm",
+        )
         logger.exception("LLM extraction failed for request_id=%s user_id=%s", request_id, user_id)
         await db.log_failure(user_id, request_id, "llm")
         await db.update_request(request_id, "error", error_type="llm")
@@ -408,6 +458,17 @@ async def start_intake_flow(
             "request_id": request_id,
             "retry_action": RETRY_BUTTON_TEXT,
         }
+    duration_ms = elapsed_ms(llm_started_at, time.perf_counter())
+    log_event(
+        request_id=request_id,
+        manager_id=user_id,
+        product_id=extracted.get("product_type"),
+        stage="llm",
+        result="success",
+        duration_ms=duration_ms,
+        fields_found=_fields_found(extracted),
+        fields_missing=list(extracted.get("missing") or []),
+    )
 
     if extracted["product_type"] is None:
         await db.update_request(request_id, "completed", product_type=None)
@@ -433,6 +494,7 @@ async def start_intake_flow(
         retry_counts={},
         drawing_path=drawing_path,
         defaults_confirmed=False,
+        dry_run=dry_run,
         state_updated_at=time.time(),
     )
 
@@ -452,12 +514,62 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
     params = _build_excel_params(data)
     drawing_path = data.get("drawing_path")
     request_id = int(data["request_id"])
+    order_meta = _build_order_meta(data)
 
     if not llm.is_material_supported(product_type, params):
         material = params.get("материал", "")
         await db.update_request(request_id, "completed", product_type=product_type)
         await state.clear()
         return {"status": "unsupported_material", "material": material}
+
+    await db.save_request_draft(
+        request_id=request_id,
+        user_id=user_id,
+        product_type=product_type,
+        params=params,
+        order_meta=order_meta,
+        drawing_path=drawing_path,
+    )
+
+    if data.get("dry_run"):
+        await db.update_request(request_id, "completed", product_type=product_type)
+        await db.update_request_draft_status(request_id, "completed")
+        await state.clear()
+        return {
+            "status": "dry_run_completed",
+            "request_id": request_id,
+            "product_type": product_type,
+            "params": params,
+            "order_meta": order_meta,
+            "summary": _render_order_summary(data),
+        }
+
+    excel_status = excel.check_excel_available(product_type)
+    if not excel_status.available:
+        error_type = excel_status.error_type or "excel_unavailable"
+        log_event(
+            request_id=request_id,
+            manager_id=user_id,
+            product_id=product_type,
+            stage="excel",
+            result="failed",
+            error_type=error_type,
+        )
+        logger.warning(
+            "Excel preflight failed for request_id=%s user_id=%s product_type=%s: %s",
+            request_id,
+            user_id,
+            product_type,
+            excel_status.message,
+        )
+        await db.log_failure(user_id, request_id, error_type)
+        await db.update_request(request_id, "error", error_type=error_type, product_type=product_type)
+        return {
+            "status": "error",
+            "error_type": error_type,
+            "request_id": request_id,
+            "retry_action": RETRY_BUTTON_TEXT,
+        }
 
     contact = await contacts.search_contact(contact_name)
     if contact is None:
@@ -480,7 +592,7 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
         params,
         drawing_path,
         pdf_path,
-        _build_order_meta(data),
+        order_meta,
     )
     if step_result is not None:
         return step_result
@@ -495,6 +607,7 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
         product_type,
         params,
         data.get("delivery_city"),
+        request_id,
     )
     if isinstance(row_result, dict):
         return row_result
@@ -510,6 +623,7 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
         contact_name,
         object_name,
         params,
+        operation_stage="yougile_card",
     )
     if isinstance(step_result, dict):
         return step_result
@@ -522,6 +636,7 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
         yougile.attach_offer_pdf,
         yougile_task_id,
         pdf_path,
+        operation_stage="yougile_pdf",
     )
     if isinstance(step_result, dict):
         return step_result
@@ -535,11 +650,13 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
             yougile.attach_drawing,
             yougile_task_id,
             drawing_path,
+            operation_stage="yougile_drawing",
         )
         if isinstance(step_result, dict):
             return step_result
 
     await db.update_request(request_id, "completed", product_type=product_type, contact_id=contact_id)
+    await db.update_request_draft_status(request_id, "completed")
     await state.clear()
     logger.info(
         "Request %s completed: pdf=%s sheet_row=%s yougile_task_id=%s yougile_offer_url=%s",
@@ -558,6 +675,39 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
         "yougile_task_id": yougile_task_id,
         "yougile_offer_url": yougile_offer_url,
     }
+
+
+async def resume_draft(
+    user_id: int,
+    state: FSMContext,
+    request_id: int | None = None,
+    notify=None,
+) -> dict[str, Any]:
+    draft = await db.get_request_draft(request_id) if request_id is not None else await db.get_latest_request_draft(user_id)
+    if draft is None or int(draft["user_id"]) != int(user_id):
+        return {"status": "no_draft"}
+
+    order_meta = dict(draft.get("order_meta") or {})
+    params = dict(draft.get("params") or {})
+    await state.update_data(
+        request_id=int(draft["request_id"]),
+        product_type=draft["product_type"],
+        params=params,
+        missing=[],
+        client_name=order_meta.get("client_name"),
+        client_phone=order_meta.get("client_phone"),
+        object_name=order_meta.get("object_name"),
+        quantity=order_meta.get("quantity") or params.get("РєРѕР»РёС‡РµСЃС‚РІРѕ"),
+        delivery_date=order_meta.get("delivery_date"),
+        delivery_city=order_meta.get("delivery_city"),
+        retry_counts={},
+        drawing_path=draft.get("drawing_path"),
+        defaults_confirmed=True,
+        dry_run=False,
+        state_updated_at=time.time(),
+    )
+    await state.set_state(IntakeForm.waiting_confirm)
+    return await continue_after_params(user_id, state, notify=notify)
 
 
 async def _maybe_continue_after_collection(user_id: int, state: FSMContext, notify=None) -> dict[str, Any]:
@@ -683,11 +833,64 @@ async def cancel_flow(state: FSMContext) -> dict[str, Any]:
     return {"status": "cancelled_manual", "request_id": request_id}
 
 
-async def _run_step(user_id: int, request_id: int, error_type: str, func, *args) -> Any:
+async def _run_step(
+    user_id: int,
+    request_id: int,
+    error_type: str,
+    func,
+    *args,
+    operation_stage: str | None = None,
+) -> Any:
+    started_at = time.perf_counter()
+    product_type = _product_type_from_step_args(error_type, func, args)
+    stage = operation_stage or error_type
+    completed_operation = await db.get_latest_completed_operation(request_id, stage)
+    if completed_operation is not None and _can_reuse_completed_step(stage, args):
+        external_id = completed_operation.get("external_id")
+        log_event(
+            request_id=request_id,
+            manager_id=user_id,
+            product_id=product_type,
+            stage=stage,
+            result="skipped",
+            duration_ms=elapsed_ms(started_at, time.perf_counter()),
+        )
+        await db.log_operation(
+            request_id=request_id,
+            stage=stage,
+            status="skipped",
+            external_id=external_id,
+        )
+        return _step_result_from_external_id(stage, external_id)
     try:
-        return await func(*args)
+        result = await func(*args)
+        log_event(
+            request_id=request_id,
+            manager_id=user_id,
+            product_id=product_type,
+            stage=stage,
+            result="success",
+            duration_ms=elapsed_ms(started_at, time.perf_counter()),
+        )
+        await db.log_operation(
+            request_id=request_id,
+            stage=stage,
+            status="completed",
+            external_id=_external_id_from_step_result(error_type, result),
+        )
+        return result
     except Exception:
+        log_event(
+            request_id=request_id,
+            manager_id=user_id,
+            product_id=product_type,
+            stage=stage,
+            result="failed",
+            duration_ms=elapsed_ms(started_at, time.perf_counter()),
+            error_type=error_type,
+        )
         logger.exception("Step '%s' failed for request_id=%s user_id=%s", error_type, request_id, user_id)
+        await db.log_operation(request_id=request_id, stage=stage, status="failed")
         await db.log_failure(user_id, request_id, error_type)
         await db.update_request(request_id, "error", error_type=error_type)
         return {
@@ -696,6 +899,60 @@ async def _run_step(user_id: int, request_id: int, error_type: str, func, *args)
             "request_id": request_id,
             "retry_action": RETRY_BUTTON_TEXT,
         }
+
+
+def _fields_found(extracted: dict[str, Any]) -> list[str]:
+    found: list[str] = []
+    for key in ("product_type", "client_name", "client_phone", "object_name", "quantity", "delivery_date", "delivery_city"):
+        if extracted.get(key):
+            found.append(key)
+    for param_name, value in (extracted.get("params") or {}).items():
+        if value:
+            found.append(f"params.{param_name}")
+    return found
+
+
+def _product_type_from_step_args(error_type: str, func, args: tuple[Any, ...]) -> str | None:
+    if error_type == "excel" and args and isinstance(args[0], str):
+        return args[0]
+    if error_type == "yougile" and getattr(func, "__name__", "") == "create_card" and args and isinstance(args[0], str):
+        return args[0]
+    if error_type == "sheets" and len(args) >= 3 and isinstance(args[2], str):
+        return args[2]
+    return None
+
+
+def _external_id_from_step_result(error_type: str, result: Any) -> str | None:
+    if error_type == "excel":
+        return None
+    if result in (None, ""):
+        return None
+    if isinstance(result, (str, int)):
+        return str(result)
+    if isinstance(result, dict):
+        for key in ("id", "row", "task_id", "yougile_task_id"):
+            value = result.get(key)
+            if value not in (None, ""):
+                return str(value)
+    return None
+
+
+def _can_reuse_completed_step(stage: str, args: tuple[Any, ...]) -> bool:
+    if stage == "excel":
+        if len(args) >= 4 and args[3]:
+            return Path(str(args[3])).exists()
+        return False
+    return True
+
+
+def _step_result_from_external_id(stage: str, external_id: Any) -> Any:
+    if stage == "excel":
+        return None
+    if external_id in (None, ""):
+        return None
+    if stage == "sheets":
+        return int(external_id)
+    return str(external_id)
 
 
 async def _send_intake_response(message: Message, result: dict[str, Any]) -> None:
@@ -739,6 +996,13 @@ async def _send_intake_response(message: Message, result: dict[str, Any]) -> Non
             )
         else:
             await message.answer(_render_completed_caption(result))
+    elif status == "dry_run_completed":
+        await message.answer(
+            "Dry-run завершён: внешние сервисы не вызывались.\n\n"
+            + str(result.get("summary") or "")
+        )
+    elif status == "no_draft":
+        await message.answer("Незавершённых заявок для восстановления не найдено.")
     elif status == "error":
         await _notify_admin(
             message.bot,
@@ -944,11 +1208,50 @@ async def on_voice(message: Message, bot: Bot, state: FSMContext) -> None:
     if len(text) < STT_MIN_LENGTH:
         await message.answer(STT_TOO_SHORT_TEXT)
         return
-    await message.answer(LLM_PROCESSING_TEXT)
+    await message.answer(_llm_processing_text())
     result = await start_intake_flow(
         message.from_user.id,
         text,
         state,
+        notify=_make_notify(message),
+    )
+    await _send_intake_response(message, result)
+
+
+@router.message(Command("dryrun"))
+async def on_dryrun(message: Message, state: FSMContext) -> None:
+    if int(message.from_user.id) != config.ADMIN_TELEGRAM_ID:
+        await message.answer("РќРµС‚ РґРѕСЃС‚СѓРїР°.")
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2 or not parts[1].strip():
+        await message.answer("РџСЂРёРјРµСЂ: /dryrun РўРёРї РїСЂРѕРґСѓРєС‚Р°: РљРѕСЂРѕР±Р°. РћР±СЉРµРєС‚: ...")
+        return
+
+    await message.answer(_llm_processing_text())
+    result = await start_intake_flow(
+        message.from_user.id,
+        parts[1].strip(),
+        state,
+        dry_run=True,
+    )
+    if result.get("status") == "confirm_order":
+        result = await continue_after_params(message.from_user.id, state)
+    await _send_intake_response(message, result)
+
+
+@router.message(Command("resume"))
+async def on_resume(message: Message, state: FSMContext) -> None:
+    parts = (message.text or "").split(maxsplit=1)
+    request_id = None
+    if len(parts) > 1 and parts[1].strip().isdigit():
+        request_id = int(parts[1].strip())
+
+    result = await resume_draft(
+        message.from_user.id,
+        state,
+        request_id=request_id,
         notify=_make_notify(message),
     )
     await _send_intake_response(message, result)
@@ -1011,7 +1314,7 @@ async def on_document(message: Message, bot: Bot, state: FSMContext) -> None:
 
 @router.message(F.text & ~F.text.startswith("/"), StateFilter(None))
 async def on_text(message: Message, state: FSMContext) -> None:
-    await message.answer(LLM_PROCESSING_TEXT)
+    await message.answer(_llm_processing_text())
     result = await start_intake_flow(
         message.from_user.id,
         message.text or "",

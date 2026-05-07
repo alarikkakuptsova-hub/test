@@ -68,6 +68,45 @@ async def generate_report(date_from: date, date_to: date) -> str:
     return "\n".join(lines)
 
 
+async def generate_stats(days: int = 7) -> str:
+    date_to = date.today()
+    date_from = date_to - timedelta(days=max(days - 1, 0))
+    requests = await db.get_requests_for_report(date_from, date_to)
+
+    total = len(requests)
+    completed = [item for item in requests if item["status"] == "completed"]
+    errors = [item for item in requests if item["status"] == "error"]
+    cancelled = [
+        item for item in requests
+        if item["status"] in {"cancelled_manual", "cancelled_timeout"}
+    ]
+
+    product_counts = Counter(
+        _display_product_name(item["product_type"])
+        for item in completed
+    )
+    user_counts = Counter(str(item["user_id"]) for item in completed)
+    error_counts = Counter(item["error_type"] or "unknown" for item in errors)
+
+    lines = [
+        f"Статистика за {days} дн. ({date_from.strftime('%d.%m.%Y')}–{date_to.strftime('%d.%m.%Y')})",
+        "",
+        f"Заявок всего: {total}",
+        f"КП создано: {len(completed)}",
+        f"Ошибки: {len(errors)}",
+        f"Отменено: {len(cancelled)}",
+        "Конверсия КП → Счёт+Договор: нет данных из Sheets",
+        "",
+        "Топ продуктов:",
+    ]
+    lines.extend(_top_lines(product_counts))
+    lines.extend(["", "Топ менеджеров:"])
+    lines.extend(_top_lines(user_counts))
+    lines.extend(["", "Ошибки:"])
+    lines.extend(_top_lines(error_counts))
+    return "\n".join(lines)
+
+
 def _parse_iso_date(value: str) -> date:
     return datetime.fromisoformat(value).date()
 
@@ -76,3 +115,9 @@ def _display_product_name(product_type: str | None) -> str:
     if not product_type:
         return "Нестандартный запрос"
     return LEGACY_PRODUCT_NAMES.get(product_type, product_type)
+
+
+def _top_lines(counter: Counter[str], limit: int = 5) -> list[str]:
+    if not counter:
+        return ["- РЅРµС‚ РґР°РЅРЅС‹С…"]
+    return [f"- {name}: {count}" for name, count in counter.most_common(limit)]
