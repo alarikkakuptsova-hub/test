@@ -42,15 +42,38 @@ def _build_start_router() -> Router:
 
 
 async def handle_start(message) -> dict[str, str]:
-    text = (
-        "Бот запущен. Можно отправлять заявку.\n\n"
-        "Поддерживаемые продукты:\n"
-        "• Ограждения для застеклённых лоджий\n"
-        "• Ограждения для незадымляемых переходов\n"
-        "• Реечные потолки\n"
-        "• Реечные фасады\n"
-        "• Короба кондиционеров"
-    )
+    user = getattr(message, "from_user", None)
+    is_admin = user is not None and int(user.id) == config.ADMIN_TELEGRAM_ID
+    lines = [
+        "Бот запущен. Можно отправлять заявку.",
+        "",
+        "Поддерживаемые продукты:",
+        "• Ограждения для застеклённых лоджий",
+        "• Ограждения для незадымляемых переходов",
+        "• Реечные потолки",
+        "• Реечные фасады",
+        "• Короба кондиционеров",
+        "",
+        "Команды:",
+        "/start — начать работу",
+        "/cancel — отменить текущую заявку",
+    ]
+    if is_admin:
+        lines.extend([
+            "/dryrun — проверить заявку без Excel, Sheets и YouGile",
+            "/resume — продолжить незавершённую заявку",
+            "/errors — ошибки за последние 24 часа по категориям",
+            "/stats — сводка КП за период",
+            "/digest — показать дайджест задач",
+            "/report — отчёт по задачам за период",
+            "/listusers — список пользователей",
+            "/adduser — добавить пользователя вручную",
+            "/removeuser — удалить пользователя",
+            "/recover — уведомить пользователей о восстановлении после сбоев",
+        ])
+    else:
+        lines.append("/getaccess — запросить доступ")
+    text = "\n".join(lines)
     await message.answer(text)
     return {"status": "ok", "text": text}
 
@@ -62,9 +85,15 @@ async def _set_commands(bot: Bot) -> None:
         BotCommand(command="cancel", description="Отменить"),
     ]
     admin_commands = user_commands + [
+        BotCommand(command="adduser", description="Добавить пользователя"),
         BotCommand(command="removeuser", description="Удалить пользователя"),
         BotCommand(command="listusers", description="Список пользователей"),
         BotCommand(command="recover", description="Восстановление после сбоев"),
+        BotCommand(command="resume", description="Продолжить незавершённую заявку"),
+        BotCommand(command="errors", description="Ошибки по категориям"),
+        BotCommand(command="stats", description="Сводка КП за период"),
+        BotCommand(command="dryrun", description="Тест заявки без Excel, Sheets и YouGile"),
+        BotCommand(command="digest", description="Показать дайджест задач"),
         BotCommand(command="report", description="Статистика за период"),
     ]
     await bot.set_my_commands(user_commands, scope=BotCommandScopeDefault())

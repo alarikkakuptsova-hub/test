@@ -43,8 +43,9 @@ class FakeBot:
 
 
 class FakeMessage:
-    def __init__(self) -> None:
+    def __init__(self, user_id: int = 1) -> None:
         self.answer = AsyncMock()
+        self.from_user = SimpleNamespace(id=user_id)
 
 
 def test_create_scheduler_registers_five_jobs() -> None:
@@ -95,6 +96,55 @@ async def test_start_handler_replies() -> None:
     assert "Ограждения для застеклённых лоджий" in text
     assert "Ограждения для незадымляемых переходов" in text
     assert "Короба кондиционеров" in text
+    assert "/getaccess — запросить доступ" in text
+
+
+@pytest.mark.asyncio
+async def test_start_handler_lists_admin_commands() -> None:
+    message = FakeMessage(config.ADMIN_TELEGRAM_ID)
+
+    result = await main_module.handle_start(message)
+
+    assert result["status"] == "ok"
+    text = message.answer.await_args.args[0]
+    assert "/dryrun — проверить заявку без Excel, Sheets и YouGile" in text
+    assert "/errors — ошибки за последние 24 часа по категориям" in text
+    assert "/resume — продолжить незавершённую заявку" in text
+    assert "/adduser — добавить пользователя вручную" in text
+
+
+@pytest.mark.asyncio
+async def test_set_commands_lists_available_user_and_admin_commands() -> None:
+    bot = FakeBot()
+
+    await main_module._set_commands(bot)
+
+    assert bot.set_my_commands.await_count == 2
+    user_commands = bot.set_my_commands.await_args_list[0].args[0]
+    admin_commands = bot.set_my_commands.await_args_list[1].args[0]
+
+    assert [command.command for command in user_commands] == [
+        "start",
+        "getaccess",
+        "cancel",
+    ]
+    assert {command.command for command in admin_commands} == {
+        "start",
+        "getaccess",
+        "cancel",
+        "adduser",
+        "removeuser",
+        "listusers",
+        "recover",
+        "resume",
+        "errors",
+        "stats",
+        "dryrun",
+        "digest",
+        "report",
+    }
+    dryrun = next(command for command in admin_commands if command.command == "dryrun")
+    assert dryrun.description == "Тест заявки без Excel, Sheets и YouGile"
 
 
 @pytest.mark.asyncio

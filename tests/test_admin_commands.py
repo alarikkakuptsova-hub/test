@@ -85,6 +85,43 @@ async def test_recover_notifies_users() -> None:
 
 
 @pytest.mark.asyncio
+async def test_adduser_adds_user_manually() -> None:
+    message = FakeMessage(123456789, "/adduser 777 Иван Петров")
+
+    result = await admin.handle_adduser(message)
+    users = await db.get_all_users()
+
+    assert result == {"status": "added", "telegram_id": 777, "name": "Иван Петров"}
+    assert len(users) == 1
+    assert users[0]["telegram_id"] == 777
+    assert users[0]["name"] == "Иван Петров"
+    assert users[0]["added_at"]
+    message.answer.assert_awaited_once_with("Пользователь Иван Петров (777) добавлен в whitelist.")
+
+
+@pytest.mark.asyncio
+async def test_adduser_validates_format() -> None:
+    message = FakeMessage(123456789, "/adduser 777")
+
+    result = await admin.handle_adduser(message)
+
+    assert result == {"status": "invalid_format"}
+    message.answer.assert_awaited_once_with("Формат: /adduser <telegram_id> <name>")
+
+
+@pytest.mark.asyncio
+async def test_removeuser_accepts_direct_id() -> None:
+    await db.add_user(777, "Иван Петров")
+    message = FakeMessage(123456789, "/removeuser 777")
+
+    result = await admin.handle_removeuser(message)
+
+    assert result == {"status": "removed", "telegram_id": 777}
+    assert await db.get_all_users() == []
+    message.answer.assert_awaited_once_with("Пользователь 777 удалён из whitelist.")
+
+
+@pytest.mark.asyncio
 async def test_errors_command_groups_categories() -> None:
     await db.log_failure(user_id=111, request_id=None, error_type="excel_com_unavailable")
     await db.log_failure(user_id=112, request_id=None, error_type="excel")
@@ -122,6 +159,7 @@ async def test_stats_command_sends_business_summary() -> None:
 async def test_non_admin_is_denied() -> None:
     bot = SimpleNamespace(send_message=AsyncMock())
     messages = [
+        FakeMessage(999, "/adduser 100 Test"),
         FakeMessage(999, "/removeuser 100"),
         FakeMessage(999, "/listusers"),
         FakeMessage(999, "/recover"),
@@ -130,14 +168,15 @@ async def test_non_admin_is_denied() -> None:
     ]
 
     results = [
-        await admin.handle_removeuser(messages[0]),
-        await admin.handle_listusers(messages[1]),
-        await admin.handle_recover(messages[2], bot),
-        await reports.handle_report(messages[3]),
-        await admin.handle_stats(messages[4]),
+        await admin.handle_adduser(messages[0]),
+        await admin.handle_removeuser(messages[1]),
+        await admin.handle_listusers(messages[2]),
+        await admin.handle_recover(messages[3], bot),
+        await reports.handle_report(messages[4]),
+        await admin.handle_stats(messages[5]),
     ]
 
-    assert [item["status"] for item in results] == ["denied"] * 5
+    assert [item["status"] for item in results] == ["denied"] * len(results)
     for message in messages:
         message.answer.assert_awaited_once_with(admin.ACCESS_DENIED_TEXT)
     assert await db.get_all_users() == []

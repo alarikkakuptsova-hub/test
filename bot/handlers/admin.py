@@ -24,6 +24,20 @@ async def handle_removeuser(message: Message) -> dict[str, object]:
     if not await _ensure_admin(message):
         return {"status": "denied"}
 
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) > 1:
+        try:
+            telegram_id = int(parts[1].strip())
+        except ValueError:
+            await message.answer("telegram_id должен быть числом.")
+            return {"status": "invalid_id"}
+        if telegram_id == config.ADMIN_TELEGRAM_ID:
+            await message.answer("Администратора нельзя удалить из whitelist.")
+            return {"status": "admin_protected"}
+        await db.remove_user(telegram_id)
+        await message.answer(f"Пользователь {telegram_id} удалён из whitelist.")
+        return {"status": "removed", "telegram_id": telegram_id}
+
     users = await db.get_all_users()
     if not users:
         await message.answer("Нет авторизованных пользователей")
@@ -35,6 +49,32 @@ async def handle_removeuser(message: Message) -> dict[str, object]:
     ])
     await message.answer("Выберите пользователя для удаления:", reply_markup=keyboard)
     return {"status": "listed", "count": len(users)}
+
+
+@router.message(Command("adduser"))
+async def handle_adduser(message: Message) -> dict[str, object]:
+    if not await _ensure_admin(message):
+        return {"status": "denied"}
+
+    parts = (message.text or "").split(maxsplit=2)
+    if len(parts) < 3:
+        await message.answer("Формат: /adduser <telegram_id> <name>")
+        return {"status": "invalid_format"}
+
+    try:
+        telegram_id = int(parts[1])
+    except ValueError:
+        await message.answer("telegram_id должен быть числом.")
+        return {"status": "invalid_id"}
+
+    name = parts[2].strip()
+    if not name:
+        await message.answer("Укажите имя пользователя.")
+        return {"status": "invalid_name"}
+
+    await db.add_user(telegram_id, name)
+    await message.answer(f"Пользователь {name} ({telegram_id}) добавлен в whitelist.")
+    return {"status": "added", "telegram_id": telegram_id, "name": name}
 
 
 @router.callback_query(F.data.startswith("remove:"))
