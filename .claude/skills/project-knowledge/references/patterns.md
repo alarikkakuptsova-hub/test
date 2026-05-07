@@ -28,6 +28,8 @@ Config-driven FSM behavior includes:
 
 For new products, follow `.claude/agents/add-product/AGENT.md`: interview for the full `ProductConfig`, add fixtures for every required param, run `python scripts/llm_quality.py`, then update project knowledge.
 
+Generated product intake fixtures live in `bot/products/fixtures.py`. They build one structured manager request per `ProductConfig`, and feed both LLM pre-extraction tests and intake FSM tests. When adding a new required param name, add its sample value there first.
+
 ### Excel COM is blocking
 xlwings COM calls are synchronous and blocking. Run them in `asyncio.get_event_loop().run_in_executor(None, ...)` to avoid blocking the bot event loop.
 

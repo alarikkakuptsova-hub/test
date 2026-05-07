@@ -468,11 +468,14 @@ def _resolve_product_type(source_text: str, current_product_type: Any) -> str | 
     if isinstance(current_product_type, str) and current_product_type in PARAM_MAP:
         return current_product_type
 
+    normalized_current = _normalize_text(current_product_type) if isinstance(current_product_type, str) else ""
+    matches: list[tuple[int, str]] = []
     for product_name, aliases in PRODUCT_ALIASES.items():
         for alias in aliases:
-            normalized_current = _normalize_text(current_product_type) if isinstance(current_product_type, str) else ""
             if alias in normalized_text or normalized_current == alias:
-                return product_name
+                matches.append((len(alias), product_name))
+    if matches:
+        return max(matches, key=lambda item: item[0])[1]
     return current_product_type if isinstance(current_product_type, str) else None
 
 

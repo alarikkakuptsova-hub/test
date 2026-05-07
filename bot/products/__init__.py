@@ -14,6 +14,7 @@ from bot.products.registry import (
     PRODUCTS,
     REQUIRED_PARAMS,
     ProductConfig,
+    get_default_product,
     get_product,
     validate_registry,
 )
@@ -34,6 +35,7 @@ __all__ = [
     "PRODUCTS",
     "REQUIRED_PARAMS",
     "ProductConfig",
+    "get_default_product",
     "get_product",
     "validate_registry",
 ]

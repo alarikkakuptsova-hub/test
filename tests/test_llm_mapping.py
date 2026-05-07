@@ -1,5 +1,6 @@
 ﻿import pytest
 
+from bot.products.fixtures import build_product_intake_fixtures
 from bot.services import llm
 
 
@@ -173,6 +174,24 @@ def test_pre_extract_from_text_returns_complete_structured_request():
     }
 
 
+@pytest.mark.parametrize(
+    "fixture",
+    build_product_intake_fixtures(),
+    ids=lambda fixture: fixture.product.product_id,
+)
+def test_generated_product_fixture_pre_extracts_required_params(fixture):
+    result = llm._pre_extract_from_text(fixture.text)
+
+    assert result["product_type"] == fixture.product.display_name
+    assert result["client_name"] == "ООО Автотест"
+    assert result["object_name"] == "ЖК Автотест"
+    assert result["quantity"] == 3
+    assert result["delivery_date"] == "20.05.2026"
+    assert result["delivery_city"] == "Хабаровск"
+    for param_name, expected_value in fixture.expected_params.items():
+        assert result["params"][param_name] == expected_value
+
+
 @pytest.mark.asyncio
 async def test_extract_params_skips_ollama_for_complete_structured_request(monkeypatch):
     text = (
@@ -235,6 +254,12 @@ def test_balcony_short_aliases_route_to_balcony_product():
 
     assert result["product_type"] == llm.PRODUCT_BALCONIES
     assert result["params"] == {"длина": "3000"}
+
+
+def test_specific_product_alias_wins_over_generic_alias():
+    result = llm._pre_extract_from_text("Ограждения для незадымляемых переходов. Длина: 2000.")
+
+    assert result["product_type"] == llm.PRODUCT_SMOKE_PASSAGES
 
 
 def test_balcony_short_alias_over_threshold_can_be_routed_to_smoke_passages():

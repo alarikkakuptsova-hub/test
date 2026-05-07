@@ -5,6 +5,7 @@ import pytest_asyncio
 
 from bot import db
 from bot.handlers import intake
+from bot.products.fixtures import build_product_intake_fixtures
 from bot.products import registry
 from bot.states import IntakeForm
 
@@ -238,6 +239,34 @@ async def test_balcony_length_routing_preserves_decimal_meters_from_text(monkeyp
     assert '- Высота общая: 1250' in result['summary']
     assert '- Цвет: 9005' in result['summary']
     assert '- Количество: 2' in result['summary']
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    build_product_intake_fixtures(),
+    ids=lambda fixture: fixture.product.product_id,
+)
+@pytest.mark.asyncio
+async def test_generated_product_fixture_reaches_confirmation_without_ollama(monkeypatch, fixture):
+    state = DummyState()
+    monkeypatch.setattr(
+        intake.llm,
+        '_call_ollama',
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('Ollama should not be called')),
+    )
+
+    result = await intake.start_intake_flow(1, fixture.text, state)
+    data = await state.get_data()
+
+    assert result['status'] == 'confirm_order'
+    assert data['product_type'] == fixture.product.display_name
+    assert data['missing'] == []
+    assert data['client_name'] == 'ООО Автотест'
+    assert data['object_name'] == 'ЖК Автотест'
+    assert data['quantity'] == 3
+    for param_name, expected_value in fixture.expected_params.items():
+        assert data['params'][param_name] == expected_value
+    assert state.state == IntakeForm.waiting_confirm
 
 
 @pytest.mark.asyncio

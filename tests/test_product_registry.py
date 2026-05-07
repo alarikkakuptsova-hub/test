@@ -1,6 +1,7 @@
 import pytest
 
 from bot.products import registry
+from bot.products.fixtures import build_product_intake_fixtures
 from bot.services import llm
 
 
@@ -23,25 +24,21 @@ def test_registry_required_params_have_excel_mapping():
 
 
 def test_llm_fixtures_cover_each_required_param():
-    examples = {
-        "длина": "Длина: 2000.",
-        "высота": "Высота: 1200.",
-        "ширина": "Ширина: 800.",
-        "глубина": "Глубина: 600.",
-        "материал": "Материал: черный металл.",
-        "цвет": "Цвет: 9005.",
-    }
+    for fixture in build_product_intake_fixtures():
+        fields = llm.deterministic_extract(fixture.text, fixture.product.display_name)
 
-    for product in registry.PRODUCTS:
-        text = f"Тип продукта: {product.display_name}. " + " ".join(
-            examples[param_name] for param_name in product.required_params
-        )
-        fields = llm.deterministic_extract(text, product.display_name)
-
-        for param_name in product.required_params:
+        for param_name in fixture.product.required_params:
             field = fields[f"params.{param_name}"]
             assert field.validated is True
             assert field.value is not None
+
+
+def test_generated_product_intake_fixtures_cover_registry():
+    fixtures = build_product_intake_fixtures()
+
+    assert {fixture.product.product_id for fixture in fixtures} == {
+        product.product_id for product in registry.PRODUCTS
+    }
 
 
 def test_registry_full_product_config_contract():

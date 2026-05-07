@@ -17,6 +17,11 @@ Interview the requester and collect:
 - required intake params
 - Excel param cells and delivery-city cell
 - default params, if any
+- FSM behavior, if any:
+  - common order quantity copied into which calculator param
+  - length param that must be normalized to mm
+  - length-based product routing rules
+  - defaults-confirmation fields shown to the manager
 - critical fields beyond `delivery_date` and `client_name`, if any
 - YouGile operational column
 - local calculator filename
@@ -27,8 +32,9 @@ Interview the requester and collect:
 
 1. Validate completeness of the interview answers.
 2. Add one `ProductConfig` in `bot/products/registry.py`.
-3. Add or update deterministic extraction fixtures so every
-   `required_params` item is covered.
+3. Add or update generated fixture examples in `bot/products/fixtures.py` so
+   every `required_params` item is covered. Do not duplicate per-product
+   fixture text manually unless the extractor needs product-specific wording.
 4. Run registry contract tests:
 
    ```powershell
@@ -53,10 +59,17 @@ Interview the requester and collect:
 - Product metadata belongs only in `bot/products/registry.py`.
 - Do not add product-specific constants to `llm.py`, `excel.py`, or
   `yougile.py`.
+- Base test fixtures are generated from `ProductConfig` by
+  `bot/products/fixtures.py`.
+- `tests/test_llm_mapping.py` must prove the generated request pre-extracts
+  required params without Ollama.
+- `tests/test_intake_logic.py` must prove the generated request reaches FSM
+  confirmation without Ollama.
 - If the new product needs new extraction vocabulary, add it to the shared
   deterministic extraction layer with tests.
-- If the product has business routing rules, keep those rules explicit in
-  `intake.py` until the full FSM-from-config work moves routing into config.
+- If the product has business routing rules, express them in `ProductConfig`
+  where the existing config fields are sufficient. Add a new config field only
+  when the behavior is reusable and covered by contract tests.
 
 ## Output
 
