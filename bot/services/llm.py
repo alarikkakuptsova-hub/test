@@ -108,8 +108,12 @@ class ExtractedField:
 
 
 async def extract_params(text: str, product_type: str | None = None) -> dict[str, Any]:
-    pre_result = _pre_extract_from_text(text, product_type)
+    pre_fields = deterministic_extract(text, product_type)
+    pre_result = _fields_to_result(pre_fields)
+    pre_result["missing"] = _merge_missing_fields(pre_result)
+
     if _is_pre_result_complete(pre_result) or _should_skip_ollama(text, pre_result):
+        pre_result["extracted_fields"] = pre_fields
         return pre_result
 
     async with stt_llm_queue.job():
@@ -122,7 +126,9 @@ async def extract_params(text: str, product_type: str | None = None) -> dict[str
         )
 
     llm_result = _parse_response(response_text, text)
-    return _merge_results(pre_result, llm_result)
+    merged = _merge_results(pre_result, llm_result)
+    merged["extracted_fields"] = _build_merged_fields(pre_fields, merged)
+    return merged
 
 
 def _call_ollama(text: str, product_type: str | None = None) -> str:
@@ -392,6 +398,20 @@ def _merge_results(pre_result: dict[str, Any], llm_result: dict[str, Any]) -> di
     merged["params"] = params
     merged["missing"] = _merge_missing_fields(merged)
     return merged
+
+
+def _build_merged_fields(
+    pre_fields: dict[str, ExtractedField],
+    merged: dict[str, Any],
+) -> dict[str, ExtractedField]:
+    final: dict[str, ExtractedField] = dict(pre_fields)
+    top_level = ("client_name", "client_phone", "object_name", "quantity", "delivery_date", "delivery_city")
+    for field_name in top_level:
+        pre_field = pre_fields.get(field_name)
+        merged_value = merged.get(field_name)
+        if merged_value and (pre_field is None or pre_field.value is None):
+            final[field_name] = ExtractedField(value=merged_value, source="llm", validated=True)
+    return _validate_extracted_fields(final)
 
 
 def is_material_supported(product_type: str | None, params: dict) -> bool:

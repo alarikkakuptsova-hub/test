@@ -60,6 +60,70 @@ async def initialized_db():
 
 
 @pytest.mark.asyncio
+async def test_policy_table_invalid_format_field_added_to_missing(monkeypatch):
+    state = DummyState()
+    monkeypatch.setattr(
+        intake.llm,
+        'extract_params',
+        lambda text, product_type=None: _async_value(
+            {
+                'product_type': intake.llm.PRODUCT_BALCONIES,
+                'params': {'длина': '2000'},
+                'missing': [],
+                'client_name': 'ООО Ромашка',
+                'client_phone': None,
+                'object_name': 'ЖК Тест',
+                'quantity': 5,
+                'delivery_date': '32.13.2026',
+                'delivery_city': 'Хабаровск',
+                'extracted_fields': {
+                    'delivery_date': intake.llm.ExtractedField(
+                        value='32.13.2026', source='regex', validated=False, reason='invalid_format'
+                    ),
+                },
+            }
+        ),
+    )
+
+    result = await intake.start_intake_flow(1, 'test', state)
+
+    assert result['status'] == 'need_params'
+    assert 'delivery_date' in result['missing']
+
+
+@pytest.mark.asyncio
+async def test_policy_table_llm_critical_field_marked_in_state(monkeypatch):
+    state = DummyState()
+    monkeypatch.setattr(
+        intake.llm,
+        'extract_params',
+        lambda text, product_type=None: _async_value(
+            {
+                'product_type': intake.llm.PRODUCT_BALCONIES,
+                'params': {'длина': '2000'},
+                'missing': [],
+                'client_name': 'ООО Авто',
+                'client_phone': None,
+                'object_name': 'ЖК Тест',
+                'quantity': 5,
+                'delivery_date': '20.05.2026',
+                'delivery_city': 'Хабаровск',
+                'extracted_fields': {
+                    'client_name': intake.llm.ExtractedField(
+                        value='ООО Авто', source='llm', validated=True
+                    ),
+                },
+            }
+        ),
+    )
+
+    await intake.start_intake_flow(1, 'test', state)
+
+    assert 'client_name' in state.data.get('llm_critical_fields', [])
+    assert 'client_name' not in state.data.get('missing', [])
+
+
+@pytest.mark.asyncio
 async def test_missing_params_flow_sets_waiting_state(monkeypatch):
     state = DummyState()
     monkeypatch.setattr(

@@ -298,7 +298,9 @@ async def test_extract_params_mock(monkeypatch):
 
     result = await llm.extract_params("test text")
 
-    assert result == {
+    assert isinstance(result.get("extracted_fields"), dict)
+    payload = {k: v for k, v in result.items() if k != "extracted_fields"}
+    assert payload == {
         "product_type": llm.PRODUCT_BALCONIES,
         "params": {"длина": "2000"},
         "missing": ["object_name", "quantity", "delivery_date", "delivery_city"],
@@ -312,12 +314,35 @@ async def test_extract_params_mock(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_extract_params_marks_llm_invalid_delivery_date(monkeypatch):
+    monkeypatch.setattr(
+        llm,
+        "_call_ollama",
+        lambda text, product_type=None: (
+            '{"product_type":"Балконы / ограждения","params":{"длина":"2000"},'
+            '"missing":[],"client_name":"Иван","object_name":"ЖК Тест",'
+            '"quantity":3,"delivery_date":"32.13.2026","delivery_city":"Хабаровск"}'
+        ),
+    )
+
+    result = await llm.extract_params("test text")
+
+    field = result["extracted_fields"]["delivery_date"]
+    assert result["delivery_date"] == "32.13.2026"
+    assert field.source == "llm"
+    assert field.validated is False
+    assert field.reason == "invalid_format"
+
+
+@pytest.mark.asyncio
 async def test_extract_params_invalid_json(monkeypatch):
     monkeypatch.setattr(llm, "_call_ollama", lambda text, product_type=None: "not json")
 
     result = await llm.extract_params("test text")
 
-    assert result == {
+    assert isinstance(result.get("extracted_fields"), dict)
+    payload = {k: v for k, v in result.items() if k != "extracted_fields"}
+    assert payload == {
         "product_type": None,
         "params": {},
         "missing": ["client_name", "object_name", "quantity", "delivery_date", "delivery_city"],

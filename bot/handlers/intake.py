@@ -352,6 +352,12 @@ def _build_excel_params(data: dict[str, Any]) -> dict[str, Any]:
 
 def _render_order_summary(data: dict[str, Any]) -> str:
     params = _build_excel_params(data)
+    llm_critical: set[str] = set(data.get("llm_critical_fields") or [])
+
+    def _fmt(field_name: str, value: Any, fallback: str = "не указан") -> str:
+        v = value if value is not None else fallback
+        return f"{v} (авт.)" if field_name in llm_critical else str(v)
+
     lines = []
     if data.get("routing_notice"):
         lines.extend([str(data["routing_notice"]), ""])
@@ -360,10 +366,10 @@ def _render_order_summary(data: dict[str, Any]) -> str:
         "",
         f"Продукт: {data.get('product_type')}",
         f"Объект: {data.get('object_name')}",
-        f"Клиент: {data.get('client_name')}",
+        f"Клиент: {_fmt('client_name', data.get('client_name'))}",
         f"Телефон: {data.get('client_phone') or 'не указан'}",
         f"Количество: {data.get('quantity')}",
-        f"Желаемая дата поставки: {data.get('delivery_date')}",
+        f"Желаемая дата поставки: {_fmt('delivery_date', data.get('delivery_date'))}",
         f"Город поставки: {data.get('delivery_city')}",
     ])
 
@@ -500,6 +506,23 @@ async def start_intake_flow(
             missing.append(required_field)
     missing = list(dict.fromkeys(missing))
 
+    # Apply policy table: re-ask invalid/ambiguous fields; collect LLM-extracted critical fields.
+    extracted_fields: dict[str, llm.ExtractedField] = extracted.get("extracted_fields") or {}
+    llm_critical_fields: list[str] = []
+    if extracted_fields:
+        product_config = _product_config_for_data({"product_type": extracted["product_type"]})
+        for field_name, field in extracted_fields.items():
+            if field_name.startswith("params."):
+                continue
+            if not should_confirm(field, field_name, product_config):
+                continue
+            if not field.validated or field.reason in {"ambiguous", "conflict", "invalid_format"}:
+                if field.value is not None and field_name not in missing:
+                    missing.append(field_name)
+            elif field.source == "llm" and field_name in product_config.critical_fields:
+                if field_name not in missing:
+                    llm_critical_fields.append(field_name)
+
     await state.update_data(
         request_id=request_id,
         product_type=extracted["product_type"],
@@ -515,6 +538,7 @@ async def start_intake_flow(
         drawing_path=drawing_path,
         defaults_confirmed=False,
         dry_run=dry_run,
+        llm_critical_fields=llm_critical_fields,
         state_updated_at=time.time(),
     )
 

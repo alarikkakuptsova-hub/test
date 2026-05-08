@@ -26,7 +26,7 @@ Config-driven FSM behavior includes:
 
 `llm.py`, `excel.py`, and `yougile.py` should import product maps from the registry.
 
-For new products, follow `.claude/agents/add-product/AGENT.md`: interview for the full `ProductConfig`, add fixtures for every required param, run `python scripts/llm_quality.py`, then update project knowledge.
+For new products, follow `.claude/skills/product-add-orchestrator/SKILL.md` and `.claude/agents/add-product/AGENT.md`: interview for the full `ProductConfig`, add fixtures for every required param, run `python scripts/llm_quality.py`, then update project knowledge. The orchestrator routes and verifies; it must not invent product business rules without confirmed input.
 
 Generated product intake fixtures live in `bot/products/fixtures.py`. They build one structured manager request per `ProductConfig`, and feed both LLM pre-extraction tests and intake FSM tests. When adding a new required param name, add its sample value there first.
 
@@ -49,11 +49,21 @@ Cell background colors carry business meaning — never set them arbitrarily:
 ### Intake FSM: special fields vs params dict
 Common business fields are stored as **dedicated FSM state keys**, not inside the `params` dict: `object_name`, `client_name`, `client_phone`, `quantity`, `delivery_date`, and `delivery_city`. All product-specific calculator parameters go into `params`. `PARAM_QUESTION` dict in `bot/handlers/intake.py` maps these field names to human-readable follow-up questions; `_question_for()` falls back to the raw field name if missing.
 
+Additional FSM state keys set by `start_intake_flow()`:
+- `llm_critical_fields` — list of field names that were filled by LLM and belong to `product_config.critical_fields`; used by `_render_order_summary()` to append `(авт.)` to those lines so the manager knows to double-check them before confirming.
+
 ### YouGile column routing
 Product type → column UUID mapping is static product config in `bot/products/registry.py`, not discovered at runtime.
 
 ### Extraction policy
-Deterministic extraction runs before LLM and returns `ExtractedField` values with source/reason metadata. LLM should fill only missing fields and must not overwrite deterministic values. Confirmation decisions go through `should_confirm(field, field_name, product_config)`.
+Deterministic extraction runs before LLM and returns `ExtractedField` values with source/reason metadata. LLM should fill only missing fields and must not overwrite deterministic values.
+
+`extract_params()` returns a dict that includes an `extracted_fields` key — a `dict[str, ExtractedField]` carrying per-field source/validated/reason for the policy table. Callers outside the extraction pipeline do not need to read it; `start_intake_flow()` consumes it automatically.
+
+`should_confirm(field, field_name, product_config)` decides what to do with each extracted field:
+- `validated=False` or `reason in {ambiguous, conflict, invalid_format}` → field is added to `missing` even if it has a value; manager is re-asked.
+- `source=llm`, `validated=True`, and `field_name in product_config.critical_fields` → field is collected into FSM state key `llm_critical_fields` and rendered with `(авт.)` in the order confirmation summary so the manager can spot-check it before sending.
+- All other validated fields → accepted silently.
 
 ### Request checkpoints
 Before Excel starts, save a SQLite draft with validated params and order metadata. External writes append to `operation_log`; do not overwrite prior attempts.
