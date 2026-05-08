@@ -104,6 +104,7 @@ Retries must reuse completed external operations:
 - **LLM/product gate:** `python scripts/llm_quality.py`
 - **Local model comparison:** `python scripts/local_model_quality.py <ollama-model>`
 - **LLM/product agent:** `.claude/agents/llm-quality/AGENT.md`
+- `pre_deploy_qa` must run `scripts/llm_quality.py` before the full test suite; `tests/test_quality_gates.py` protects this gate order and fail-fast behavior.
 - **No test DB:** contacts.db replaced with in-memory SQLite in tests (`sqlite:///:memory:`)
 - **No real Excel in tests:** xlwings calls mocked; test only the parameter-mapping logic
 - **No real Sheets/YouGile in tests:** HTTP calls mocked with `aioresponses`
@@ -123,6 +124,7 @@ Retries must reuse completed external operations:
 - 2026-05-08: user verified real Telegram bot flow for `Ограждения для застеклённых лоджий` and `Ограждения для незадымляемых переходов`.
 - Confirmed scope: intake, routing, Excel calculation, КП generation, Google Sheets write, and YouGile card/file writes.
 - Do not treat this as full idempotency proof. Retry duplicate-prevention still requires a targeted failure/retry test for Sheets and YouGile.
+- Targeted retry coverage lives in `tests/test_intake_logic.py::test_retry_after_partial_external_success_reuses_completed_stages`: after Excel, Sheets, and YouGile card completed but PDF upload failed, retry skips completed stages and uploads only the missing PDF.
 
 ### User Verification Methods
 

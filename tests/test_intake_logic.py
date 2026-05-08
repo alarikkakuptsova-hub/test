@@ -565,6 +565,79 @@ async def test_run_step_reuses_completed_external_operation():
 
 
 @pytest.mark.asyncio
+async def test_retry_after_partial_external_success_reuses_completed_stages(monkeypatch):
+    state = DummyState()
+    request_id = await db.create_request(user_id=5)
+    await state.update_data(
+        request_id=request_id,
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        params={'длина': '2000'},
+        client_name='ООО Ромашка',
+        client_phone='+79990000000',
+        object_name='ЖК Тест',
+        quantity=1,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+        defaults_confirmed=True,
+        drawing_path=None,
+    )
+    calls: list[str] = []
+    pdf_attempts = 0
+
+    monkeypatch.setattr(intake.contacts, 'search_contact', lambda name: _async_value({'id': 9}))
+    monkeypatch.setattr(
+        intake.excel,
+        'check_excel_available',
+        lambda product_type: intake.excel.ExcelAvailability(True),
+    )
+
+    async def fake_excel(product_type, params, drawing_path, output_pdf, order_meta):
+        calls.append('excel')
+        Path(output_pdf).parent.mkdir(parents=True, exist_ok=True)
+        Path(output_pdf).write_bytes(b'%PDF-1.4 retry-test')
+
+    async def fake_sheets(*args):
+        calls.append('sheets')
+        return 12
+
+    async def fake_card(*args):
+        calls.append('yougile_card')
+        return 'task-123'
+
+    async def fake_pdf(*args):
+        nonlocal pdf_attempts
+        pdf_attempts += 1
+        calls.append('yougile_pdf')
+        if pdf_attempts == 1:
+            raise RuntimeError('upload failed')
+        return 'https://example.test/kp.pdf'
+
+    monkeypatch.setattr(intake.excel, 'fill_and_export', fake_excel)
+    monkeypatch.setattr(intake.sheets, 'write_kp_date', fake_sheets)
+    monkeypatch.setattr(intake.yougile, 'create_card', fake_card)
+    monkeypatch.setattr(intake.yougile, 'attach_offer_pdf', fake_pdf)
+
+    first = await intake.continue_after_params(5, state)
+    second = await intake.continue_after_params(5, state)
+    operations = await db.get_operation_log(request_id)
+
+    assert first['status'] == 'error'
+    assert first['error_type'] == 'yougile'
+    assert second['status'] == 'completed'
+    assert calls == ['excel', 'sheets', 'yougile_card', 'yougile_pdf', 'yougile_pdf']
+    assert [(item['stage'], item['status'], item['external_id']) for item in operations] == [
+        ('excel', 'completed', None),
+        ('sheets', 'completed', '12'),
+        ('yougile_card', 'completed', 'task-123'),
+        ('yougile_pdf', 'failed', None),
+        ('excel', 'skipped', None),
+        ('sheets', 'skipped', '12'),
+        ('yougile_card', 'skipped', 'task-123'),
+        ('yougile_pdf', 'completed', 'https://example.test/kp.pdf'),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_continue_after_params_saves_draft_and_stops_on_excel_preflight(monkeypatch):
     state = DummyState()
     request_id = await db.create_request(user_id=5)
