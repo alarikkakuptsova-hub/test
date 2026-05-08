@@ -73,6 +73,16 @@ def test_ac_boxes_exposes_both_calculator_variants():
     assert registry.CALCULATOR_FILES[registry.PRODUCT_AC_BOXES] == variants["с_удлинителем"]
 
 
+def test_balconies_expose_length_based_calculator_variants():
+    variants = registry.CALCULATOR_VARIANTS[registry.PRODUCT_BALCONIES]
+
+    assert variants == {
+        "до_4000": "Калькуляция_балконные_ограждения_для застекленных лоджий+ЧМ+_КП_новое 2026.xlsx",
+        "более_4000": "Калькуляция_Незадымляемых  переходов +ЧМ+_КП_новое 2026 СТАНДАРТ.xlsx",
+    }
+    assert registry.CALCULATOR_FILES[registry.PRODUCT_BALCONIES] == variants["до_4000"]
+
+
 def test_registry_rejects_duplicate_alias_between_products():
     first = registry.PRODUCTS[0]
     second = registry.PRODUCTS[1]
