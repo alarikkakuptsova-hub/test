@@ -184,7 +184,7 @@ PRODUCTS: tuple[ProductConfig, ...] = (
         },
         delivery_city_cell=("Короба", "B1"),
         yougile_column="9cb0136b-aba1-4d4a-910c-4e9ab8ef0578",
-        calculator_file="Калькуляция короба кондиционеров +КП автомат с удлинителем.xlsx",
+        calculator_file="Калькуляция короба кондиционеров +КП автомат С УДЛИНИТЕЛЕМ V2.xlsx",
         calculator_titles=("Короба кондиционеров + КП автомат",),
         critical_fields=frozenset({"delivery_date", "client_name"}),
     ),
