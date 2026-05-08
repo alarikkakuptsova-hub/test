@@ -152,3 +152,11 @@ flowchart TD
 - `/dryrun <request text>` runs extraction/FSM validation without contacts, Excel, Sheets, or YouGile side effects.
 - `/stats [days]` gives admin a SQLite-backed business summary.
 - `OLLAMA_MODEL` controls the local Ollama model; use `python scripts/local_model_quality.py <model>` to compare extraction quality.
+
+## Real flow verification
+
+- 2026-05-08: real Telegram bot flow was verified by the user for:
+  - `Ограждения для застеклённых лоджий`
+  - `Ограждения для незадымляемых переходов`
+- Verified scope: manager request intake, product routing, Excel calculator execution, КП generation, Google Sheets write, and YouGile card/file writes.
+- This confirms the external full-flow for these two balcony/smoke-passage variants. It does not by itself prove full retry idempotency; duplicate-prevention on retry still needs a dedicated failure/retry check.

@@ -118,6 +118,12 @@ Retries must reuse completed external operations:
 - **Method:** Read the target sheet via the API after bot action and assert cell values/colors
 - **Setup:** Service account credentials in `.env`
 
+### Real Flow Verification Log
+
+- 2026-05-08: user verified real Telegram bot flow for `Ограждения для застеклённых лоджий` and `Ограждения для незадымляемых переходов`.
+- Confirmed scope: intake, routing, Excel calculation, КП generation, Google Sheets write, and YouGile card/file writes.
+- Do not treat this as full idempotency proof. Retry duplicate-prevention still requires a targeted failure/retry test for Sheets and YouGile.
+
 ### User Verification Methods
 
 **КП PDF content**
