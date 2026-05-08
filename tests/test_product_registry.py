@@ -12,6 +12,7 @@ def test_registry_exports_all_product_maps_with_same_keys():
     assert set(registry.REQUIRED_PARAMS) == expected
     assert set(registry.PRODUCT_ALIASES) == expected
     assert set(registry.CALCULATOR_FILES) == expected
+    assert set(registry.CALCULATOR_VARIANTS) == expected
     assert set(registry.DELIVERY_CITY_CELLS) == expected
     assert set(registry.COLUMN_MAP) == expected
     assert set(registry.CALCULATOR_CARD_TITLES) == expected
@@ -60,6 +61,16 @@ def test_registry_full_product_config_contract():
     assert registry.HISTORICAL_PRODUCT_NAMES["Балконы / ограждения"] == registry.PRODUCT_BALCONIES
     assert registry.HISTORICAL_PRODUCT_NAMES["Незадымляемые переходы"] == registry.PRODUCT_SMOKE_PASSAGES
     assert registry.get_default_product().product_id == registry.DEFAULT_PRODUCT_ID
+
+
+def test_ac_boxes_exposes_both_calculator_variants():
+    variants = registry.CALCULATOR_VARIANTS[registry.PRODUCT_AC_BOXES]
+
+    assert variants == {
+        "с_удлинителем": "Калькуляция короба кондиционеров +КП автомат С УДЛИНИТЕЛЕМ V2.xlsx",
+        "без_удлинителя": "Калькуляция короба кондиционеров +КП автомат БЕЗ УДЛИНИТЕЛЯ V2.xlsx",
+    }
+    assert registry.CALCULATOR_FILES[registry.PRODUCT_AC_BOXES] == variants["с_удлинителем"]
 
 
 def test_registry_rejects_duplicate_alias_between_products():

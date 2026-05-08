@@ -37,6 +37,7 @@ class ProductConfig:
     yougile_column: str
     calculator_file: str
     calculator_titles: tuple[str, ...]
+    calculator_variants: dict[str, str] = field(default_factory=dict)
     defaults: dict[str, Any] = field(default_factory=dict)
     quantity_param: str | None = None
     normalize_length_param: str | None = None
@@ -69,6 +70,13 @@ class ProductConfig:
             raise ProductConfigError(f"yougile_column is empty for {self.product_id}")
         if not self.calculator_file:
             raise ProductConfigError(f"calculator_file is empty for {self.product_id}")
+        for variant_name, variant_file in self.calculator_variants.items():
+            if not variant_name:
+                raise ProductConfigError(f"calculator variant name is empty for {self.product_id}")
+            if not variant_file:
+                raise ProductConfigError(
+                    f"calculator variant file is empty for {self.product_id}: {variant_name}"
+                )
         if not self.calculator_titles:
             raise ProductConfigError(f"calculator_titles is empty for {self.product_id}")
         conflicts = set(self.defaults) & set(self.required_params)
@@ -185,6 +193,10 @@ PRODUCTS: tuple[ProductConfig, ...] = (
         delivery_city_cell=("Короба", "B1"),
         yougile_column="9cb0136b-aba1-4d4a-910c-4e9ab8ef0578",
         calculator_file="Калькуляция короба кондиционеров +КП автомат С УДЛИНИТЕЛЕМ V2.xlsx",
+        calculator_variants={
+            "с_удлинителем": "Калькуляция короба кондиционеров +КП автомат С УДЛИНИТЕЛЕМ V2.xlsx",
+            "без_удлинителя": "Калькуляция короба кондиционеров +КП автомат БЕЗ УДЛИНИТЕЛЯ V2.xlsx",
+        },
         calculator_titles=("Короба кондиционеров + КП автомат",),
         critical_fields=frozenset({"delivery_date", "client_name"}),
     ),
@@ -293,6 +305,9 @@ HISTORICAL_PRODUCT_NAMES: dict[str, str] = {
 CALCULATOR_FILES: dict[str, str] = {
     product.display_name: product.calculator_file for product in PRODUCTS
 }
+CALCULATOR_VARIANTS: dict[str, dict[str, str]] = {
+    product.display_name: dict(product.calculator_variants) for product in PRODUCTS
+}
 DELIVERY_CITY_CELLS: dict[str, tuple[str, str]] = {
     product.display_name: product.delivery_city_cell for product in PRODUCTS
 }
@@ -309,6 +324,7 @@ _REGISTRY_EXPORTS: dict[str, Any] = {
     "required_params": REQUIRED_PARAMS,
     "product_aliases": PRODUCT_ALIASES,
     "calculator_files": CALCULATOR_FILES,
+    "calculator_variants": CALCULATOR_VARIANTS,
     "delivery_city_cells": DELIVERY_CITY_CELLS,
     "column_map": COLUMN_MAP,
     "calculator_card_titles": CALCULATOR_CARD_TITLES,
