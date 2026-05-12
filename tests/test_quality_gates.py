@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+
+from scripts import local_model_quality
 from scripts import pre_deploy_qa
 
 
@@ -34,3 +37,66 @@ def test_pre_deploy_qa_stops_when_llm_quality_fails(monkeypatch):
 
     assert result == 7
     assert commands == [[pre_deploy_qa.sys.executable, "scripts/llm_quality.py"]]
+
+
+def test_local_model_quality_checks_expected_fields():
+    case = local_model_quality.LiveQualityCase(
+        name="sample",
+        text="text",
+        expected_product="Короба кондиционеров",
+        expected_params={"цвет": "7024"},
+        expected_fields={"quantity": 2},
+    )
+
+    errors = local_model_quality._check_result(
+        case,
+        {
+            "product_type": "Короба кондиционеров",
+            "params": {"цвет": "7024"},
+            "quantity": 2,
+        },
+    )
+
+    assert errors == []
+
+
+def test_local_model_quality_returns_failure_report_on_model_error(monkeypatch):
+    def fail_call(text, product_type=None):
+        raise RuntimeError("ollama unavailable")
+
+    monkeypatch.setattr(local_model_quality.llm, "_call_ollama", fail_call)
+
+    result = local_model_quality._run_case(local_model_quality.LIVE_CASES[0])
+
+    assert result["passed"] is False
+    assert result["errors"][0].startswith("model_call_failed: RuntimeError")
+
+
+def test_local_model_quality_json_report(monkeypatch, capsys):
+    monkeypatch.setattr(local_model_quality, "_installed_model_error", lambda model: None)
+    monkeypatch.setattr(
+        local_model_quality,
+        "_run_case",
+        lambda case: {"name": case.name, "passed": True, "errors": [], "result": {}},
+    )
+
+    result = local_model_quality.main(["qwen2.5:7b", "--limit", "1", "--json"])
+
+    assert result == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["model"] == "qwen2.5:7b"
+    assert payload["passed"] == 1
+    assert payload["total"] == 1
+
+
+def test_local_model_quality_stops_when_model_missing(monkeypatch, capsys):
+    monkeypatch.setattr(
+        local_model_quality,
+        "_installed_model_error",
+        lambda model: f"Ollama model is not installed: {model}",
+    )
+
+    result = local_model_quality.main(["missing-model"])
+
+    assert result == 2
+    assert "Ollama model is not installed: missing-model" in capsys.readouterr().out
