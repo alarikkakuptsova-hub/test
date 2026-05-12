@@ -163,3 +163,4 @@ flowchart TD
 - 2026-05-12: real Telegram bot flow was verified by the user for `Короба кондиционеров`.
 - The 2026-05-12 verification covered the callback path after pressing `Отправить`, the drawing yes/no decision, and the long external write path. The fix was to answer Telegram callbacks before long-running work, preventing `query is too old` failures.
 - 2026-05-12 follow-up: free-form/multiline deterministic parser coverage was added for compact AC-box dimensions and single-length balcony/smoke-passage requests. When required product params are found, intake now confirms or asks missing fields without waiting for the 5-minute Ollama timeout.
+- 2026-05-12 LLM guardrail: Ollama fallback timeout is capped at 30 seconds. If the local model times out or returns an HTTP/JSON error, intake uses deterministic extraction results and continues to confirmation or missing-field questions when possible.

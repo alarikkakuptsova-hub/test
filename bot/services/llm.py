@@ -24,7 +24,7 @@ from bot.products.registry import (
 )
 
 OLLAMA_MODEL = config.OLLAMA_MODEL
-OLLAMA_TIMEOUT = 300
+OLLAMA_TIMEOUT = 30
 FALLBACK_RESULT = {
     "product_type": None,
     "params": {},
@@ -119,12 +119,19 @@ async def extract_params(text: str, product_type: str | None = None) -> dict[str
 
     async with stt_llm_queue.job():
         loop = asyncio.get_running_loop()
-        response_text = await loop.run_in_executor(
-            None,
-            _call_ollama,
-            text,
-            pre_result["product_type"] or product_type,
-        )
+        try:
+            response_text = await asyncio.wait_for(
+                loop.run_in_executor(
+                    None,
+                    _call_ollama,
+                    text,
+                    pre_result["product_type"] or product_type,
+                ),
+                timeout=OLLAMA_TIMEOUT,
+            )
+        except (asyncio.TimeoutError, httpx.HTTPError, ValueError):
+            pre_result["extracted_fields"] = pre_fields
+            return pre_result
 
     llm_result = _parse_response(response_text, text)
     merged = _merge_results(pre_result, llm_result)
@@ -144,7 +151,7 @@ def _call_ollama(text: str, product_type: str | None = None) -> str:
             "options": {"num_predict": 400},
             "keep_alive": -1,
         },
-        timeout=300.0,
+        timeout=float(OLLAMA_TIMEOUT),
     )
     response.raise_for_status()
     payload = response.json()

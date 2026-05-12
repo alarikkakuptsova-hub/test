@@ -1,4 +1,6 @@
-﻿import pytest
+﻿import asyncio
+
+import pytest
 
 from bot.products.fixtures import build_product_intake_fixtures
 from bot.services import llm
@@ -461,6 +463,29 @@ async def test_extract_params_mock(monkeypatch):
         "delivery_date": None,
         "delivery_city": None,
     }
+
+
+@pytest.mark.asyncio
+async def test_extract_params_falls_back_to_pre_result_when_ollama_times_out(monkeypatch):
+    text = "Балконы. ЖК Северный. ООО Фасад. 2 шт. 20.05.2026. г. Владивосток."
+
+    monkeypatch.setattr(
+        llm,
+        "_call_ollama",
+        lambda text, product_type=None: (_ for _ in ()).throw(asyncio.TimeoutError),
+    )
+
+    result = await llm.extract_params(text)
+
+    assert result["product_type"] == llm.PRODUCT_BALCONIES
+    assert result["params"] == {}
+    assert result["client_name"] == "ООО Фасад"
+    assert result["object_name"] == "ЖК Северный"
+    assert result["quantity"] == 2
+    assert result["delivery_date"] == "20.05.2026"
+    assert result["delivery_city"] == "Владивосток"
+    assert result["missing"] == ["длина"]
+    assert isinstance(result.get("extracted_fields"), dict)
 
 
 @pytest.mark.asyncio
