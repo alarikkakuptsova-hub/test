@@ -332,6 +332,11 @@ def _extract_params_from_text(text: str, product_type: str | None) -> dict[str, 
                 params[key] = match.group(1).strip(" \"'")
                 break
 
+    if tuple(candidate_keys) == ("длина",) and "длина" not in params:
+        length = _extract_single_dimension_value(text)
+        if length is not None:
+            params["длина"] = length
+
     if "цвет" in params:
         params["цвет"] = normalize_color(str(params["цвет"])) or params["цвет"]
 
@@ -363,6 +368,11 @@ def _extract_ac_box_single_params(text: str) -> dict[str, Any]:
     color = _extract_color_from_text(text)
     facade = _extract_dimension_by_labels(text, ("фасад", "толщина фасада"))
     variant = _extract_ac_box_variant(text)
+    triplet = _extract_dimension_triplet(text)
+    if triplet:
+        width = width or triplet[0]
+        height = height or triplet[1]
+        depth = depth or triplet[2]
     if width:
         params["ширина"] = width
     if height:
@@ -430,6 +440,41 @@ def _extract_dimension_by_labels(text: str, labels: tuple[str, ...]) -> str | No
         parsed = _parse_number_like(raw)
         if parsed is not None:
             return str(parsed)
+    return None
+
+
+def _extract_dimension_triplet(text: str) -> tuple[str, str, str] | None:
+    match = re.search(
+        r"\b([0-9]{2,5})\s*(?:x|х|\*|×)\s*([0-9]{2,5})\s*(?:x|х|\*|×)\s*([0-9]{2,5})\b",
+        text,
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+    return match.group(1), match.group(2), match.group(3)
+
+
+def _extract_single_dimension_value(text: str) -> str | None:
+    without_noise = re.sub(r"\+?\d[\d\-\s\(\)]{8,}\d", " ", text)
+    without_noise = re.sub(r"\b\d{2}\.\d{2}\.\d{4}\b", " ", without_noise)
+    candidates: list[str] = []
+    for match in re.finditer(
+        r"\b(\d+(?:[,.]\d+)?)\s*(мм|mm|см|cm|м|m|метр|метра|метров|сантиметр|сантиметра|сантиметров)?\b",
+        without_noise,
+        re.IGNORECASE,
+    ):
+        raw_number, unit = match.group(1), match.group(2) or ""
+        try:
+            numeric = float(raw_number.replace(",", "."))
+        except ValueError:
+            continue
+        if not unit and numeric < 100:
+            continue
+        value = f"{raw_number}{unit}" if unit else raw_number
+        candidates.append(value)
+    unique = list(dict.fromkeys(candidates))
+    if len(unique) == 1:
+        return unique[0]
     return None
 
 
@@ -542,6 +587,12 @@ def _should_skip_ollama(source_text: str, pre_result: dict[str, Any]) -> bool:
         return False
     if not pre_result.get("params"):
         return False
+    params = pre_result.get("params") or {}
+    required = REQUIRED_PARAMS.get(pre_result.get("product_type"), [])
+    if all(params.get(name) for name in required) or (
+        pre_result.get("product_type") == PRODUCT_AC_BOXES and params.get("positions")
+    ):
+        return True
 
     labeled_markers = (
         "тип продукта:",
@@ -757,7 +808,11 @@ def _extract_client_name(source_text: str) -> str | None:
 
 def _extract_labeled_value(source_text: str, labels: tuple[str, ...]) -> str | None:
     for label in labels:
-        match = re.search(rf"(?:^|[.;\n])\s*{label}\s*:?\s*([^.;\n]+)", source_text, re.IGNORECASE)
+        match = re.search(
+            rf"(?:^|[.;\n])\s*(?:[-*•]\s*)?{label}\s*(?::|=|-|–|—)?\s*([^.;\n]+)",
+            source_text,
+            re.IGNORECASE,
+        )
         if match:
             value = match.group(1).strip(" \"'")
             if value:

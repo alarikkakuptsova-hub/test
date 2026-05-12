@@ -320,6 +320,78 @@ async def test_extract_params_skips_ollama_for_incomplete_structured_request(mon
     assert result["missing"] == ["client_name", "object_name", "delivery_date", "delivery_city"]
 
 
+@pytest.mark.asyncio
+async def test_extract_params_skips_ollama_for_freeform_multiline_ac_box(monkeypatch):
+    text = "\n".join(
+        [
+            "Короба кондиционеров",
+            "ЖК Восток",
+            "ООО Монтаж",
+            "+7 999 123-45-67",
+            "1000х700х600",
+            "цвет графит",
+            "2 шт",
+            "без удлинителя",
+            "20.05.2026",
+            "г. Владивосток",
+        ]
+    )
+
+    monkeypatch.setattr(
+        llm,
+        "_call_ollama",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("Ollama should not be called")),
+    )
+
+    result = await llm.extract_params(text)
+
+    assert result["product_type"] == llm.PRODUCT_AC_BOXES
+    assert result["params"] == {
+        "ширина": "1000",
+        "высота": "700",
+        "глубина": "600",
+        "цвет": "7024",
+        "тип_короба": "without_extension",
+    }
+    assert result["client_name"] == "ООО Монтаж"
+    assert result["object_name"] == "ЖК Восток"
+    assert result["quantity"] == 2
+    assert result["delivery_date"] == "20.05.2026"
+    assert result["delivery_city"] == "Владивосток"
+    assert result["missing"] == []
+
+
+@pytest.mark.asyncio
+async def test_extract_params_skips_ollama_and_asks_missing_for_freeform_multiline_balcony(monkeypatch):
+    text = "\n".join(
+        [
+            "Ограждения для застекленных лоджий",
+            "ЖК Северный",
+            "ООО Фасад",
+            "+7 999 123-45-67",
+            "38 шт",
+            "3800 мм",
+            "20.05.2026",
+        ]
+    )
+
+    monkeypatch.setattr(
+        llm,
+        "_call_ollama",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("Ollama should not be called")),
+    )
+
+    result = await llm.extract_params(text)
+
+    assert result["product_type"] == llm.PRODUCT_BALCONIES
+    assert result["params"] == {"длина": "3800мм"}
+    assert result["client_name"] == "ООО Фасад"
+    assert result["object_name"] == "ЖК Северный"
+    assert result["quantity"] == 38
+    assert result["delivery_date"] == "20.05.2026"
+    assert result["missing"] == ["delivery_city"]
+
+
 def test_normalize_length_to_mm_accepts_voice_units():
     assert llm.normalize_length_to_mm("2м") == 2000
     assert llm.normalize_length_to_mm("2,5 м") == 2500
