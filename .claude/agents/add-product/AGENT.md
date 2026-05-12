@@ -7,6 +7,12 @@ Follow `.claude/skills/product-add-orchestrator/SKILL.md` as the controlling
 workflow. The agent routes, scaffolds, verifies, and reports; it does not invent
 product business rules without confirmed input.
 
+Continuation rule: inside an approved roadmap wave, do not stop after a green
+QA or completed implementation slice. Pick the next roadmap-aligned step,
+announce it briefly, and continue. Stop only for an explicit approval/input
+gate: missing business facts, user confirmation, credentials/access, external
+model/tool choice, real external side effects, or possible roadmap deviation.
+
 ## Command Shape
 
 `/add-product <display name>`
@@ -32,7 +38,33 @@ Interview the requester and collect:
 - YouGile calculator-card title aliases
 - sample manager requests for LLM fixtures
 
+When aliases are unknown or the requester asks for internet parsing, use
+`.claude/agents/product-alias-researcher/AGENT.md` first. The alias researcher
+returns candidates only; the orchestrator must keep risky adjacent-category
+terms out of `ProductConfig.aliases` until the user confirms them.
+Every product spec must include an `alias_research` handoff with the researcher
+name, strong candidates, selected aliases, risky aliases, and sources. The
+orchestrator blocks `--spec` when `ProductConfig.aliases` are not backed by this
+handoff.
+
+For attachments, every product uses `.claude/agents/drawing-selector/AGENT.md`.
+The bot asks whether a drawing exists, accepts image/PDF, selects the relevant
+page/image for the current product, inserts it into `МЕСТО_ЧЕРТЕЖА`, and writes
+file references to YouGile Description. If no vision-capable Ollama model is
+available or confidence is low, the manager selects from previews.
+
 ## Workflow
+
+0. Print or follow the interview assignment before writing a spec:
+
+   ```powershell
+   python scripts/product_orchestrator.py --interview "<display name>"
+   ```
+
+   The interview is the source of truth for product settings. Do not move to
+   scaffolding while required answers are unknown.
+   Do not deviate from `docs/improvement-roadmap.md` without explicit user
+   approval.
 
 1. Validate completeness of the interview answers. If business rules are
    missing, ask one focused question and mark the task blocked until answered.

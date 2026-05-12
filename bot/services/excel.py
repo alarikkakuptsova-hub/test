@@ -3,7 +3,6 @@
 import asyncio
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -14,15 +13,12 @@ try:
 except Exception:  # pragma: no cover - depends on local Excel/xlwings installation
     xw = None
 
-try:
-    import fitz
-except Exception:  # pragma: no cover - depends on local PyMuPDF installation
-    fitz = None
-
 from bot.config import config
 from bot.locks import excel_lock
+from bot.products import ac_boxes
 from bot.products.registry import (
     CALCULATOR_FILES,
+    CALCULATOR_VARIANTS,
     DELIVERY_CITY_CELLS,
     PARAM_MAP,
     PRODUCT_AC_BOXES,
@@ -31,6 +27,7 @@ from bot.products.registry import (
     PRODUCT_REECHED_FACADES,
     PRODUCT_SMOKE_PASSAGES,
 )
+from bot.services import drawing_selector
 
 ORDER_META_CELLS: dict[str, tuple[str, str, str]] = {
     "client_name": ("КП", "B9", "C9"),
@@ -45,6 +42,7 @@ ORDER_META_LABELS: dict[str, str] = {
 TITLE_CELL = ("КП", "A6")
 TERMS_DELIVERY_FALLBACK_ROW = 70
 EXCEL_COM_PREFLIGHT_TIMEOUT_SECONDS = 15
+AC_BOX_KP_EXTRA_INSERT_ROW = 10
 @dataclass(frozen=True)
 class ExcelAvailability:
     available: bool
@@ -89,7 +87,7 @@ async def fill_and_export(
     order_meta: dict[str, Any] | None = None,
 ) -> None:
     await _sync_calculator(product_type, params)
-    _resolve_calculator_path(product_type)
+    _resolve_calculator_path(product_type, params)
 
     async with excel_lock:
         loop = asyncio.get_running_loop()
@@ -114,7 +112,7 @@ def _fill_sync(
     if xw is None:
         raise RuntimeError("xlwings is unavailable. Install xlwings and Excel to use this service.")
 
-    calculator_path = _resolve_calculator_path(product_type)
+    calculator_path = _resolve_calculator_path(product_type, params)
     output_path = Path(output_pdf).resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -139,8 +137,8 @@ def _fill_sync(
         app.quit()
 
 
-def _resolve_calculator_path(product_type: str) -> Path:
-    calculator_path = _calculator_local_path(product_type)
+def _resolve_calculator_path(product_type: str, params: dict[str, Any] | None = None) -> Path:
+    calculator_path = _calculator_local_path(product_type, params)
     if not calculator_path.exists():
         raise FileNotFoundError(f"Calculator file not found: {calculator_path}")
     return calculator_path
@@ -211,11 +209,30 @@ def _excel_com_error_in_subprocess() -> str | None:
     return None
 
 
-def _calculator_local_path(product_type: str) -> Path:
-    filename = CALCULATOR_FILES.get(product_type)
+def _calculator_local_path(product_type: str, params: dict[str, Any] | None = None) -> Path:
+    filename = _calculator_filename(product_type, params)
     if filename is None:
         raise ValueError(f"Unknown product: {product_type}")
     return (Path(config.CALCULATORS_DIR) / filename).resolve()
+
+
+def _calculator_filename(product_type: str, params: dict[str, Any] | None = None) -> str | None:
+    if product_type == PRODUCT_AC_BOXES and params:
+        variant = _ac_box_calculator_variant(params)
+        variants = CALCULATOR_VARIANTS.get(product_type, {})
+        if variant == "without_extension":
+            return variants.get("без_удлинителя") or CALCULATOR_FILES.get(product_type)
+        return variants.get("с_удлинителем") or CALCULATOR_FILES.get(product_type)
+    return CALCULATOR_FILES.get(product_type)
+
+
+def _ac_box_calculator_variant(params: dict[str, Any]) -> ac_boxes.BoxVariant:
+    raw_positions = params.get("positions")
+    if isinstance(raw_positions, list):
+        for raw in raw_positions:
+            if isinstance(raw, dict) and raw.get("variant"):
+                return ac_boxes.normalize_variant(raw.get("variant"))
+    return ac_boxes.normalize_variant(params.get("тип_короба") or params.get("тип"))
 
 
 def _resolve_calculator_sync_product(product_type: str, params: dict[str, Any]) -> str:
@@ -240,7 +257,7 @@ def _parse_dimension_mm(value: Any) -> int | None:
 
 async def _sync_calculator(product_type: str, params: dict[str, Any]) -> dict[str, Any]:
     sync_product = _resolve_calculator_sync_product(product_type, params)
-    local_path = _calculator_local_path(sync_product)
+    local_path = _calculator_local_path(sync_product, params)
 
     from bot.services import yougile
 
@@ -248,12 +265,107 @@ async def _sync_calculator(product_type: str, params: dict[str, Any]) -> dict[st
 
 
 def _fill_params(workbook: Any, product_type: str, params: dict[str, Any]) -> None:
+    if product_type == PRODUCT_AC_BOXES:
+        _fill_ac_boxes_params(workbook, params)
+        return
+
     mapping = PARAM_MAP[product_type]
     for param_name, value in params.items():
         if param_name not in mapping:
             continue
         sheet_name, cell_name = mapping[param_name]
         workbook.sheets[sheet_name].range(cell_name).value = value
+
+
+def _fill_ac_boxes_params(workbook: Any, params: dict[str, Any]) -> None:
+    raw_positions = params.get("positions")
+    if isinstance(raw_positions, list):
+        positions = [
+            item
+            for item in (_position_from_mapping(raw) for raw in raw_positions)
+            if item is not None
+        ]
+    else:
+        position = ac_boxes.build_single_position(params, params.get("количество"))
+        positions = [position] if position is not None else []
+
+    split = ac_boxes.split_positions_for_calculation(positions)
+    if split.distinct_size_count > 3:
+        raise ValueError("AC boxes support at most 3 different sizes in one calculation.")
+
+    for index, position in enumerate(split.calculation_positions):
+        cells = ac_boxes.cells_for_variant(position.variant)[index]
+        sheet = workbook.sheets["Короба"]
+        sheet.range(cells["height"]).value = position.height
+        sheet.range(cells["depth"]).value = position.depth
+        sheet.range(cells["width"]).value = position.width
+        sheet.range(cells["color"]).value = position.color
+        sheet.range(cells["quantity"]).value = position.quantity
+        if position.variant == "without_extension":
+            sheet.range(cells["facade_thickness"]).value = "0"
+        else:
+            sheet.range(cells["facade_thickness"]).value = position.facade_thickness
+    if split.kp_extra_positions:
+        _write_ac_box_extra_kp_rows(workbook, split)
+
+
+def _position_from_mapping(raw: Any) -> ac_boxes.ACBoxPosition | None:
+    if not isinstance(raw, dict):
+        return None
+    required = ("width", "height", "depth", "color", "quantity")
+    if not all(raw.get(key) for key in required):
+        return None
+    variant = ac_boxes.normalize_variant(raw.get("variant") or raw.get("тип"))
+    color = ac_boxes.normalize_color(str(raw["color"])) or str(raw["color"])
+    facade = raw.get("facade_thickness")
+    return ac_boxes.ACBoxPosition(
+        width=str(raw["width"]),
+        height=str(raw["height"]),
+        depth=str(raw["depth"]),
+        color=color,
+        quantity=str(raw["quantity"]),
+        variant=variant,
+        facade_thickness=str(facade) if facade not in (None, "") else None,
+    )
+
+
+def _write_ac_box_extra_kp_rows(workbook: Any, split: ac_boxes.ACBoxPositionSplit) -> None:
+    sheet = workbook.sheets["КП"]
+    representatives = list(split.calculation_positions)
+    for offset, position in enumerate(split.kp_extra_positions):
+        row = AC_BOX_KP_EXTRA_INSERT_ROW + offset
+        row_range = sheet.range(f"{row}:{row}")
+        if hasattr(row_range, "api") and hasattr(row_range.api, "Insert"):
+            row_range.api.Insert()
+        representative_index = _matching_ac_box_representative_index(position, representatives)
+        if representative_index is None:
+            continue
+        price_cell = ac_boxes.cells_for_variant(position.variant)[representative_index]["unit_price"]
+        sheet.range(f"B{row}").value = _ac_box_kp_name(position.variant)
+        sheet.range(f"C{row}").value = position.width
+        sheet.range(f"D{row}").value = position.height
+        sheet.range(f"E{row}").value = position.depth
+        sheet.range(f"F{row}").value = position.color
+        sheet.range(f"G{row}").value = position.quantity
+        sheet.range(f"H{row}").value = f"=Короба!{price_cell}"
+        sheet.range(f"I{row}").value = f"=G{row}*H{row}"
+
+
+def _matching_ac_box_representative_index(
+    position: ac_boxes.ACBoxPosition,
+    representatives: list[ac_boxes.ACBoxPosition],
+) -> int | None:
+    position_key = ac_boxes.position_size_key(position)
+    for index, representative in enumerate(representatives):
+        if ac_boxes.position_size_key(representative) == position_key:
+            return index
+    return None
+
+
+def _ac_box_kp_name(variant: ac_boxes.BoxVariant) -> str:
+    if variant == "without_extension":
+        return "КОРОБ КОНДИЦИОНЕРА БЕЗ УДЛИНИТЕЛЯ"
+    return "КОРОБ КОНДИЦИОНЕРА С УДЛИНИТЕЛЕМ"
 
 
 def _write_order_meta(workbook: Any, product_type: str, order_meta: dict[str, Any]) -> None:
@@ -344,26 +456,11 @@ def _prepare_drawing_asset(drawing_path: str | None) -> tuple[str | None, Path |
     if not drawing_path:
         return None, None
 
-    source = Path(drawing_path)
-    if source.suffix.lower() != ".pdf":
-        return str(source), None
-    return _render_pdf_first_page(source)
-
-
-def _render_pdf_first_page(pdf_path: Path) -> tuple[str, Path]:
-    if fitz is None:
-        raise RuntimeError("PyMuPDF is unavailable. Install PyMuPDF to use PDF drawings.")
-
-    with fitz.open(pdf_path) as doc:
-        if doc.page_count == 0:
-            raise ValueError(f"PDF drawing has no pages: {pdf_path}")
-        page = doc.load_page(0)
-        pix = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
-
-    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
-        temp_path = Path(tmp.name)
-    pix.save(temp_path)
-    return str(temp_path), temp_path
+    selection = drawing_selector.select_drawing(drawing_path, "Excel")
+    if selection.fallback_needed or not selection.selected_image_path:
+        raise ValueError(selection.reason)
+    temp_asset = Path(selection.selected_image_path) if selection.temp_asset else None
+    return selection.selected_image_path, temp_asset
 
 
 def _kill_excel() -> None:

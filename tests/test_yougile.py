@@ -242,6 +242,23 @@ def test_select_calculator_file_falls_back_to_description_links():
     assert selected["updated_at"] is None
 
 
+def test_build_drawing_selection_notes_includes_source_page_and_confidence():
+    notes = yougile._build_drawing_selection_notes(
+        {
+            "source_filename": "drawings.pdf",
+            "source_page": 2,
+            "confidence": "high",
+            "reason": "Selected page 2 for Короба кондиционеров.",
+        }
+    )
+
+    assert notes == [
+        "Чертёж выбран: drawings.pdf, страница 2",
+        "Чертёж уверенность: high",
+        "Чертёж причина выбора: Selected page 2 for Короба кондиционеров.",
+    ]
+
+
 def test_parse_datetime_supports_iso_and_epoch_ms():
     parsed_iso = yougile._parse_datetime("2026-05-06T10:00:00Z")
     parsed_ms = yougile._parse_datetime(1_778_064_000_000)

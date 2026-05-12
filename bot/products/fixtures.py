@@ -29,7 +29,7 @@ def build_product_intake_fixtures(
     fixtures: list[ProductIntakeFixture] = []
     for product in products:
         params = _required_param_examples(product)
-        param_text = " ".join(f"{_field_label(name)}: {value}." for name, value in params.items())
+        param_text = " ".join(f"{_field_label(name)}: {_fixture_value_label(name, value)}." for name, value in params.items())
         text = (
             f"Тип продукта: {product.display_name}. "
             "Объект: ЖК Автотест. "
@@ -45,6 +45,14 @@ def build_product_intake_fixtures(
 
 
 def _required_param_examples(product: registry.ProductConfig) -> dict[str, str]:
+    if product.product_id == "ac_boxes":
+        return {
+            "ширина": "900",
+            "высота": "600",
+            "глубина": "550",
+            "цвет": "7024",
+            "тип_короба": "without_extension",
+        }
     missing_examples = [name for name in product.required_params if name not in PARAM_EXAMPLES]
     if missing_examples:
         raise registry.ProductConfigError(
@@ -62,4 +70,21 @@ def _field_label(param_name: str) -> str:
         "материал": "Материал",
         "цвет": "Цвет",
     }
+    labels.update(
+        {
+            "ширина": "Ширина",
+            "высота": "Высота",
+            "глубина": "Глубина",
+            "цвет": "Цвет",
+            "тип_короба": "Тип короба",
+        }
+    )
     return labels.get(param_name, param_name)
+
+
+def _fixture_value_label(param_name: str, value: str) -> str:
+    if param_name == "тип_короба" and value == "without_extension":
+        return "без удлинителя"
+    if param_name == "тип_короба" and value == "with_extension":
+        return "с удлинителем"
+    return value

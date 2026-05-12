@@ -7,6 +7,17 @@ For universal coding standards, see `~/.claude/skills/code-writing/references/un
 
 ## Project-Specific Code Patterns
 
+### Roadmap continuation rule
+When working inside an approved roadmap wave, do not stop after completing a
+substep. After every green QA or completed implementation slice, choose the next
+roadmap-aligned step, briefly tell the user what it is, and continue working.
+
+Stop only at an explicit approval/input gate: user confirmation, missing
+business rule, credentials/access, external model/tool choice, real external
+side effects, or any change that would deviate from `docs/improvement-roadmap.md`.
+If a gate is reached, state the exact decision needed and wait. Otherwise keep
+moving without requiring the user to prompt "what next?".
+
 ### aiogram FSM
 All multi-step flows (order intake, date selection, digest rescheduling) use aiogram FSM states. State classes live in `bot/states.py`. Handlers register against specific states to avoid message collisions between concurrent users.
 
@@ -16,7 +27,7 @@ faster-whisper and Ollama must NOT run simultaneously — 8 GB RAM constraint. U
 Managers should see a queue-aware message when another inference job is already processing.
 
 ### Product contracts
-Do not duplicate product metadata across services. Product aliases, required params, Excel cell maps, defaults, YouGile columns, calculator filenames, calculator-card titles, and intake FSM behavior live in `bot/products/registry.py`.
+Do not duplicate product metadata across services. Product aliases, required params, Excel cell maps, defaults, YouGile columns, calculator filenames, calculator-card titles, and config-shaped intake FSM behavior live in `bot/products/registry.py`.
 
 Config-driven FSM behavior includes:
 - `quantity_param` for copying the common order quantity into calculator params
@@ -26,11 +37,21 @@ Config-driven FSM behavior includes:
 
 `llm.py`, `excel.py`, and `yougile.py` should import product maps from the registry.
 
+Product-specific intake behavior that is too rich for `ProductConfig` lives in `bot/products/intake_rules.py` and is registered in `PRODUCT_RULES`. `bot/handlers/intake.py` should call that rule registry instead of branching on concrete product business rules.
+
 For new products, follow `.claude/skills/product-add-orchestrator/SKILL.md` and `.claude/agents/add-product/AGENT.md`: interview for the full `ProductConfig`, add fixtures for every required param, run `python scripts/llm_quality.py`, then update project knowledge. The orchestrator routes and verifies; it must not invent product business rules without confirmed input.
 
 Generated product intake fixtures live in `bot/products/fixtures.py`. They build one structured manager request per `ProductConfig`, and feed both LLM pre-extraction tests and intake FSM tests. When adding a new required param name, add its sample value there first.
 
 Use `python scripts/add_product_scaffold.py --example` to get the JSON shape for a new product, then `python scripts/add_product_scaffold.py path/to/product.json` to validate it and print the `ProductConfig` block. Exit code `2` means the product spec is structurally valid, but `bot/products/fixtures.py` needs examples for new required param names.
+
+Use `python scripts/product_orchestrator.py --interview "<display name>"` to start product onboarding with the required interview assignment. Then use `python scripts/product_orchestrator.py --spec path/to/product.json` to validate a candidate before adding it to the registry, `python scripts/product_orchestrator.py [product_id|display_name|alias]` for an executable product-readiness pass, or `python scripts/product_orchestrator.py --all` to check every registered product. The default test product is `ac_boxes` (`Короба кондиционеров`). The checks validate the registry contract, generated fixtures, deterministic extraction, calculator file presence, and ProductConfig scaffold roundtrip.
+
+Shared product color parsing lives in `bot/products/colors.py` and applies to every product. Common voice names map to RAL codes, for example `белый -> 9003`, `графит -> 7024`, `шоколад -> 8017`, `черный -> 9005`. Unknown color names must be clarified to a RAL code instead of guessed.
+
+Drawing handling is shared for every product. The bot asks whether a drawing exists, accepts image/PDF, uses `.claude/agents/drawing-selector/AGENT.md` to choose the product-relevant page or image, inserts the selected image into Excel named range `МЕСТО_ЧЕРТЕЖА`, and writes attachment references to YouGile Description. Multi-page PDFs require an Ollama vision-capable model for automatic selection; otherwise the manager chooses from previews.
+
+Confirmed interview rules for `ac_boxes` live in `.claude/skills/project-knowledge/references/ac-boxes-interview.md`. Use that file as the source of truth before implementing коробов кондиционеров behavior.
 
 ### Excel COM is blocking
 xlwings COM calls are synchronous and blocking. Run them in `asyncio.get_event_loop().run_in_executor(None, ...)` to avoid blocking the bot event loop.
@@ -52,6 +73,15 @@ Common business fields are stored as **dedicated FSM state keys**, not inside th
 Additional FSM state keys set by `start_intake_flow()`:
 - `llm_critical_fields` — list of field names that were filled by LLM and belong to `product_config.critical_fields`; used by `_render_order_summary()` to append `(авт.)` to those lines so the manager knows to double-check them before confirming.
 
+### Intake edit flow
+The confirmation button `confirm_edit` must not clear the active request.
+Instead, it shows all common order fields and product params with buttons. After
+the manager chooses a field, the bot accepts the new value by text or voice,
+updates only that field, re-runs confirmation validation, and returns to the
+order summary. Product-specific enum fields may use focused buttons, for example
+`ac_boxes` uses `С удлинителем` / `Без удлинителя` when editing
+`тип_короба`.
+
 ### YouGile column routing
 Product type → column UUID mapping is static product config in `bot/products/registry.py`, not discovered at runtime.
 
@@ -68,7 +98,13 @@ Deterministic extraction runs before LLM and returns `ExtractedField` values wit
 ### Request checkpoints
 Before Excel starts, save a SQLite draft with validated params and order metadata. External writes append to `operation_log`; do not overwrite prior attempts.
 
+If a manager sends a new text/voice message while a non-completed draft exists
+for that user, the bot first offers `Продолжить` / `Новая заявка`. Choosing
+`Продолжить` resumes the saved draft and reuses completed operation stages;
+choosing `Новая заявка` starts intake from the pending message text.
+
 Retries must reuse completed external operations:
+- Contact creation/search uses operation stage `contact`, so retry/resume after a later failure does not create duplicate contacts.
 - Sheets receives `request_id`, looks for an existing row, and returns it instead of inserting a duplicate.
 - YouGile card creation and file attachments use separate operation stages: `yougile_card`, `yougile_pdf`, `yougile_drawing`.
 - Excel completion is reused only while the exported PDF path still exists.

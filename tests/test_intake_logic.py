@@ -52,6 +52,17 @@ class DummyMessage:
         self.documents.append((document, caption, kwargs))
 
 
+class DummyCallback:
+    def __init__(self, data, message=None, user_id=1):
+        self.data = data
+        self.message = message
+        self.from_user = type('User', (), {'id': user_id})()
+        self.answers = []
+
+    async def answer(self, text=None, **kwargs):
+        self.answers.append((text, kwargs))
+
+
 @pytest_asyncio.fixture(autouse=True)
 async def initialized_db():
     await db.init_memory()
@@ -239,7 +250,13 @@ async def test_request_order_confirmation_sets_waiting_confirm():
     state = DummyState()
     await state.update_data(
         product_type=intake.llm.PRODUCT_AC_BOXES,
-        params={'длина': '2000', 'ширина': '800', 'глубина': '600'},
+        params={
+            'ширина': '900',
+            'высота': '600',
+            'глубина': '550',
+            'цвет': 'графит',
+            'тип_короба': 'без удлинителя',
+        },
         client_name='ООО Ромашка',
         client_phone=None,
         object_name='ЖК Тест',
@@ -252,8 +269,343 @@ async def test_request_order_confirmation_sets_waiting_confirm():
 
     assert result['status'] == 'confirm_order'
     assert 'Продукт: Короба кондиционеров' in result['summary']
+    assert 'Тип: Без удлинителя' in result['summary']
+    assert '900×600×550 мм, RAL 7024, 2 шт' in result['summary']
     assert 'Объект: ЖК Тест' in result['summary']
     assert state.state == IntakeForm.waiting_confirm
+
+
+@pytest.mark.asyncio
+async def test_ac_boxes_missing_requires_variant_and_color():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={'ширина': '900', 'высота': '600', 'глубина': '550'},
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        quantity=2,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+    )
+
+    result = await intake._request_order_confirmation(state)
+
+    assert result['status'] == 'need_params'
+    assert result['missing'] == ['цвет', 'тип_короба']
+    assert state.state == IntakeForm.waiting_params
+
+
+@pytest.mark.asyncio
+async def test_ac_boxes_with_extension_requires_facade_thickness():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={
+            'ширина': '900',
+            'высота': '600',
+            'глубина': '550',
+            'цвет': 'белый',
+            'тип_короба': 'с удлинителем',
+        },
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        quantity=2,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+    )
+
+    result = await intake._request_order_confirmation(state)
+
+    assert result['status'] == 'need_params'
+    assert result['missing'] == ['толщина_фасада']
+
+
+def test_build_excel_params_creates_ac_box_position():
+    params = intake._build_excel_params(
+        {
+            'product_type': intake.llm.PRODUCT_AC_BOXES,
+            'params': {
+                'ширина': '900',
+                'высота': '600',
+                'глубина': '550',
+                'цвет': 'шоколад',
+                'тип_короба': 'без удлинителя',
+            },
+            'quantity': 20,
+        }
+    )
+
+    assert params['количество'] == '20'
+    assert params['positions'] == [
+        {
+            'variant': 'without_extension',
+            'width': '900',
+            'height': '600',
+            'depth': '550',
+            'color': '8017',
+            'quantity': '20',
+            'facade_thickness': None,
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_confirm_send_asks_for_drawing_before_external_steps(monkeypatch):
+    state = DummyState()
+    await state.update_data(
+        request_id=1,
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={
+            'ширина': '900',
+            'высота': '600',
+            'глубина': '550',
+            'цвет': '7024',
+            'тип_короба': 'without_extension',
+        },
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        quantity=2,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+        dry_run=False,
+    )
+    monkeypatch.setattr(
+        intake,
+        'continue_after_params',
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('external steps should wait for drawing decision')),
+    )
+
+    result = await intake._maybe_continue_after_collection(5, state)
+
+    assert result == {'status': 'ask_drawing'}
+    assert state.state == IntakeForm.waiting_drawing_decision
+
+
+@pytest.mark.asyncio
+async def test_ac_box_variant_button_fills_type_and_reaches_confirmation():
+    state = DummyState()
+    message = DummyMessage()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={'ширина': '900', 'высота': '600', 'глубина': '550', 'цвет': 'графит'},
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        quantity=2,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+    )
+    callback = DummyCallback('ac_box_variant_without_extension', message=message)
+
+    await intake.on_ac_box_variant(callback, state)
+    data = await state.get_data()
+
+    assert data['params']['тип_короба'] == 'without_extension'
+    assert state.state == IntakeForm.waiting_confirm
+    assert message.answers[-1][0].startswith('Проверьте данные перед расчётом:')
+
+
+@pytest.mark.asyncio
+async def test_ac_boxes_positions_reach_confirmation_without_top_level_quantity():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={
+            'positions': [
+                {
+                    'width': '900',
+                    'height': '600',
+                    'depth': '550',
+                    'color': '7024',
+                    'quantity': '10',
+                    'variant': 'without_extension',
+                },
+                {
+                    'width': '1000',
+                    'height': '700',
+                    'depth': '600',
+                    'color': '9003',
+                    'quantity': '5',
+                    'variant': 'without_extension',
+                },
+            ]
+        },
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+    )
+
+    result = await intake._request_order_confirmation(state)
+
+    assert result['status'] == 'confirm_order'
+    assert 'Короб 1: 900×600×550 мм, RAL 7024, 10 шт' in result['summary']
+    assert 'Короб 2: 1000×700×600 мм, RAL 9003, 5 шт' in result['summary']
+
+
+@pytest.mark.asyncio
+async def test_ac_boxes_more_than_three_positions_requires_new_calculation():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={
+            'positions': [
+                {
+                    'width': str(900 + index),
+                    'height': '600',
+                    'depth': '550',
+                    'color': '7024',
+                    'quantity': '1',
+                    'variant': 'without_extension',
+                }
+                for index in range(4)
+            ]
+        },
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+    )
+
+    result = await intake._request_order_confirmation(state)
+
+    assert result == {'status': 'too_many_ac_box_positions'}
+    assert state.state == IntakeForm.waiting_params
+
+
+@pytest.mark.asyncio
+async def test_ac_boxes_more_than_three_colors_same_size_can_confirm():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={
+            'positions': [
+                {
+                    'width': '900',
+                    'height': '600',
+                    'depth': '550',
+                    'color': color,
+                    'quantity': '1',
+                    'variant': 'without_extension',
+                }
+                for color in ('7024', '9003', '8017', '9005')
+            ]
+        },
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+    )
+
+    result = await intake._request_order_confirmation(state)
+
+    assert result['status'] == 'confirm_order'
+    assert state.state == IntakeForm.waiting_confirm
+
+
+@pytest.mark.asyncio
+async def test_confirm_edit_shows_field_menu_without_clearing_state():
+    state = DummyState()
+    message = DummyMessage()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={
+            'ширина': '900',
+            'высота': '600',
+            'глубина': '550',
+            'цвет': '7024',
+            'тип_короба': 'without_extension',
+        },
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        quantity=2,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+    )
+    callback = DummyCallback('confirm_edit', message=message)
+
+    await intake.on_confirm_edit(callback, state)
+    data = await state.get_data()
+
+    assert data['object_name'] == 'ЖК Тест'
+    assert 'Что изменить?' in message.answers[-1][0]
+    keyboard = message.answers[-1][1]['reply_markup']
+    callback_ids = [row[0].callback_data for row in keyboard.inline_keyboard]
+    assert 'edit_field:object_name' in callback_ids
+    assert 'edit_field:цвет' in callback_ids
+
+
+@pytest.mark.asyncio
+async def test_edit_field_button_then_text_updates_value_and_returns_confirmation():
+    state = DummyState()
+    message = DummyMessage()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={
+            'ширина': '900',
+            'высота': '600',
+            'глубина': '550',
+            'цвет': '7024',
+            'тип_короба': 'without_extension',
+        },
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        quantity=2,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+    )
+
+    await intake.on_edit_field(DummyCallback('edit_field:цвет', message=message), state)
+    assert state.state == IntakeForm.waiting_edit_value
+
+    await intake._handle_edit_value_input(message, state, 'шоколад')
+    data = await state.get_data()
+
+    assert data['params']['цвет'] == '8017'
+    assert state.state == IntakeForm.waiting_confirm
+    assert 'RAL 8017' in message.answers[-1][0]
+
+
+@pytest.mark.asyncio
+async def test_edit_ac_box_variant_uses_buttons_and_revalidates_facade():
+    state = DummyState()
+    message = DummyMessage()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={
+            'ширина': '900',
+            'высота': '600',
+            'глубина': '550',
+            'цвет': '7024',
+            'тип_короба': 'without_extension',
+        },
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        quantity=2,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+    )
+
+    await intake.on_edit_field(DummyCallback('edit_field:тип_короба', message=message), state)
+    assert state.state == IntakeForm.waiting_edit_value
+    assert message.answers[-1][0] == 'Выберите тип короба.'
+
+    await intake.on_edit_ac_box_variant(DummyCallback('edit_ac_box_variant_with_extension', message=message), state)
+    data = await state.get_data()
+
+    assert data['params']['тип_короба'] == 'with_extension'
+    assert state.state == IntakeForm.waiting_params
+    assert data['missing'] == ['толщина_фасада']
+
+
+@pytest.mark.asyncio
+async def test_edit_delivery_date_rejects_invalid_value():
+    state = DummyState()
+    message = DummyMessage()
+    await state.update_data(edit_field='delivery_date')
+
+    await intake._handle_edit_value_input(message, state, 'tomorrow')
+
+    assert message.answers == [('Неверный формат даты. Используйте ДД.ММ.ГГГГ.', {})]
 
 
 @pytest.mark.asyncio
@@ -530,7 +882,10 @@ async def test_partial_failure_offers_retry(monkeypatch):
     assert result['status'] == 'error'
     assert result['error_type'] == 'excel'
     assert result['retry_action'] == intake.RETRY_BUTTON_TEXT
-    assert [(item['stage'], item['status']) for item in operations] == [('excel', 'failed')]
+    assert [(item['stage'], item['status']) for item in operations] == [
+        ('contact', 'completed'),
+        ('excel', 'failed'),
+    ]
 
 
 @pytest.mark.asyncio
@@ -562,6 +917,28 @@ async def test_run_step_reuses_completed_external_operation():
         ("yougile_card", "completed", "task-123"),
         ("yougile_card", "skipped", "task-123"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_contact_stage_is_reused_on_retry(monkeypatch):
+    request_id = await db.create_request(user_id=5)
+    await db.log_operation(request_id, "contact", "completed", external_id="77")
+    calls = []
+
+    async def create_contact():
+        calls.append("called")
+        return 88
+
+    result = await intake._run_step(
+        5,
+        request_id,
+        "contacts",
+        create_contact,
+        operation_stage="contact",
+    )
+
+    assert result == "77"
+    assert calls == []
 
 
 @pytest.mark.asyncio
@@ -626,10 +1003,12 @@ async def test_retry_after_partial_external_success_reuses_completed_stages(monk
     assert second['status'] == 'completed'
     assert calls == ['excel', 'sheets', 'yougile_card', 'yougile_pdf', 'yougile_pdf']
     assert [(item['stage'], item['status'], item['external_id']) for item in operations] == [
+        ('contact', 'completed', '9'),
         ('excel', 'completed', None),
         ('sheets', 'completed', '12'),
         ('yougile_card', 'completed', 'task-123'),
         ('yougile_pdf', 'failed', None),
+        ('contact', 'skipped', '9'),
         ('excel', 'skipped', None),
         ('sheets', 'skipped', '12'),
         ('yougile_card', 'skipped', 'task-123'),
@@ -797,6 +1176,50 @@ async def test_resume_draft_restores_state_and_continues(monkeypatch):
     assert result['yougile_task_id'] == 'task-123'
     assert draft is not None
     assert draft['status'] == 'completed'
+
+
+@pytest.mark.asyncio
+async def test_new_text_offers_resume_when_draft_exists():
+    state = DummyState()
+    message = DummyMessage(user_id=5, text='Новая заявка')
+    request_id = await db.create_request(user_id=5)
+    await db.save_request_draft(
+        request_id=request_id,
+        user_id=5,
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        params={'длина': '2000'},
+        order_meta={'client_name': 'ООО Ромашка'},
+        status='draft',
+    )
+
+    handled = await intake._offer_resume_if_needed(message, state, 'Новая заявка')
+    data = await state.get_data()
+
+    assert handled is True
+    assert state.state == IntakeForm.waiting_resume_confirm
+    assert data['pending_resume_request_id'] == request_id
+    assert data['pending_intake_text'] == 'Новая заявка'
+    assert 'Есть незавершённая заявка' in message.answers[-1][0]
+
+
+@pytest.mark.asyncio
+async def test_resume_new_starts_pending_text(monkeypatch):
+    state = DummyState()
+    message = DummyMessage(user_id=5)
+    callback = DummyCallback('resume_new', message=message, user_id=5)
+    await state.update_data(pending_intake_text='Короба кондиционеров')
+    calls = []
+
+    async def fake_start(user_id, text, state, **kwargs):
+        calls.append((user_id, text))
+        return {'status': 'need_params', 'missing': ['client_name']}
+
+    monkeypatch.setattr(intake, 'start_intake_flow', fake_start)
+
+    await intake.on_resume_new(callback, state)
+
+    assert calls == [(5, 'Короба кондиционеров')]
+    assert message.answers[-1][0] == intake._render_missing_prompt(['client_name'])
 
 
 def test_build_excel_params_for_balconies_applies_defaults_and_quantity():

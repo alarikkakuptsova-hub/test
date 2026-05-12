@@ -1,0 +1,275 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from bot.products import ac_boxes, registry
+from bot.products.colors import normalize_color
+
+
+TOO_MANY_AC_BOX_POSITIONS = "too_many_ac_box_positions"
+
+
+@dataclass(frozen=True)
+class FieldOptionChoice:
+    label: str
+    value: str
+    callback_data: str
+    edit_callback_data: str
+
+
+@dataclass(frozen=True)
+class FieldOptions:
+    field_name: str
+    prompt: str
+    missing_notice: str | None
+    choices: tuple[FieldOptionChoice, ...]
+
+
+@dataclass(frozen=True)
+class ProductIntakeRules:
+    missing_for_confirmation: Any
+    build_excel_params: Any
+    render_order_summary: Any
+    confirmation_blocker: Any
+    field_options: tuple[FieldOptions, ...] = ()
+
+
+def missing_for_confirmation(data: dict[str, Any]) -> list[str] | None:
+    rules = _rules_for(data)
+    if rules is None:
+        return None
+    return rules.missing_for_confirmation(data)
+
+
+def build_excel_params(data: dict[str, Any]) -> dict[str, Any] | None:
+    rules = _rules_for(data)
+    if rules is None:
+        return None
+    return rules.build_excel_params(data)
+
+
+def render_order_summary(data: dict[str, Any]) -> str | None:
+    rules = _rules_for(data)
+    if rules is None:
+        return None
+    return rules.render_order_summary(data)
+
+
+def confirmation_blocker(data: dict[str, Any]) -> str | None:
+    rules = _rules_for(data)
+    if rules is None:
+        return None
+    return rules.confirmation_blocker(data)
+
+
+def option_for_missing(missing: list[str]) -> FieldOptions | None:
+    missing_set = set(missing)
+    for rules in PRODUCT_RULES.values():
+        for option in rules.field_options:
+            if option.field_name in missing_set:
+                return option
+    return None
+
+
+def option_for_field(field_name: str) -> FieldOptions | None:
+    for rules in PRODUCT_RULES.values():
+        for option in rules.field_options:
+            if option.field_name == field_name:
+                return option
+    return None
+
+
+def option_value_from_callback(callback_data: str) -> str | None:
+    for rules in PRODUCT_RULES.values():
+        for option in rules.field_options:
+            for choice in option.choices:
+                if callback_data in (choice.callback_data, choice.edit_callback_data):
+                    return choice.value
+    return None
+
+
+def set_ac_box_variant(params: dict[str, Any], variant: str) -> dict[str, Any]:
+    updated = dict(params)
+    normalized = ac_boxes.normalize_variant(variant)
+    updated["тип_короба"] = normalized
+    if normalized == "without_extension":
+        updated.pop("толщина_фасада", None)
+    return updated
+
+
+def position_to_mapping(position: ac_boxes.ACBoxPosition) -> dict[str, str | None]:
+    return {
+        "variant": position.variant,
+        "width": position.width,
+        "height": position.height,
+        "depth": position.depth,
+        "color": position.color,
+        "quantity": position.quantity,
+        "facade_thickness": position.facade_thickness,
+    }
+
+
+def variant_label(variant: str) -> str:
+    if variant == "without_extension":
+        return "Без удлинителя"
+    return "С удлинителем"
+
+
+def positions_from_params(params: dict[str, Any]) -> list[ac_boxes.ACBoxPosition]:
+    raw_positions = params.get("positions")
+    if not isinstance(raw_positions, list):
+        return []
+    positions: list[ac_boxes.ACBoxPosition] = []
+    for raw in raw_positions:
+        if not isinstance(raw, dict):
+            continue
+        if not all(raw.get(key) for key in ("width", "height", "depth", "color", "quantity")):
+            continue
+        positions.append(
+            ac_boxes.ACBoxPosition(
+                width=str(raw["width"]),
+                height=str(raw["height"]),
+                depth=str(raw["depth"]),
+                color=normalize_color(str(raw["color"])) or str(raw["color"]),
+                quantity=str(raw["quantity"]),
+                variant=ac_boxes.normalize_variant(raw.get("variant")),
+                facade_thickness=str(raw["facade_thickness"]) if raw.get("facade_thickness") else None,
+            )
+        )
+    return positions
+
+
+def _rules_for(data: dict[str, Any]) -> ProductIntakeRules | None:
+    product_type = data.get("product_type")
+    return PRODUCT_RULES.get(product_type) if isinstance(product_type, str) else None
+
+
+def _build_ac_boxes_excel_params(data: dict[str, Any]) -> dict[str, Any]:
+    params = dict(data.get("params", {}))
+    if data.get("quantity") is not None:
+        params.setdefault("количество", str(data["quantity"]))
+    position = ac_boxes.build_single_position(params, data.get("quantity"))
+    if position and not params.get("positions"):
+        params["positions"] = [position_to_mapping(position)]
+    return params
+
+
+def _render_ac_boxes_order_summary(data: dict[str, Any]) -> str:
+    params = _build_ac_boxes_excel_params(data)
+    positions = list(params.get("positions") or [])
+    if not positions:
+        position = ac_boxes.build_single_position(params, data.get("quantity"))
+        if position:
+            positions = [position_to_mapping(position)]
+
+    variant_raw = params.get("тип_короба") or params.get("тип")
+    variant = ac_boxes.normalize_variant(variant_raw)
+    lines = [
+        "Проверьте данные перед расчётом:",
+        "",
+        f"Продукт: {data.get('product_type')}",
+        f"Тип: {variant_label(variant)}",
+        f"Объект: {data.get('object_name')}",
+        f"Клиент: {data.get('client_name') or 'не указан'}",
+        f"Телефон: {data.get('client_phone') or 'не указан'}",
+        f"Желаемая дата поставки: {data.get('delivery_date')}",
+        f"Город поставки: {data.get('delivery_city')}",
+    ]
+    if data.get("drawing_path"):
+        lines.append("Чертёж: прикреплён")
+    if positions:
+        lines.extend(["", "Позиции:"])
+        for index, position in enumerate(positions, start=1):
+            position_variant = ac_boxes.normalize_variant(position.get("variant"))
+            color = normalize_color(str(position.get("color") or "")) or position.get("color")
+            facade = position.get("facade_thickness")
+            details = (
+                f"{position.get('width')}×{position.get('height')}×{position.get('depth')} мм, "
+                f"RAL {color}, {position.get('quantity')} шт, {variant_label(position_variant)}"
+            )
+            if position_variant == "with_extension":
+                details += f", фасад {facade} мм"
+            lines.append(f"- Короб {index}: {details}")
+    return "\n".join(lines)
+
+
+def _ac_boxes_confirmation_blocker(data: dict[str, Any]) -> str | None:
+    positions = positions_from_params(data.get("params") or {})
+    if not positions:
+        return None
+    if ac_boxes.split_positions_for_calculation(positions).distinct_size_count > 3:
+        return TOO_MANY_AC_BOX_POSITIONS
+    return None
+
+
+def _missing_for_ac_boxes(data: dict[str, Any]) -> list[str]:
+    params = data.get("params") or {}
+    missing: list[str] = []
+    has_positions = _has_valid_ac_box_positions(params)
+    common_required = ["object_name", "client_name", "delivery_date", "delivery_city"]
+    if not has_positions:
+        common_required.append("quantity")
+    for required_field in common_required:
+        if not data.get(required_field):
+            missing.append(required_field)
+    if has_positions:
+        return list(dict.fromkeys(missing))
+    for param_name in ("ширина", "высота", "глубина", "цвет"):
+        if not params.get(param_name):
+            missing.append(param_name)
+    variant_raw = params.get("тип_короба") or params.get("тип")
+    if not variant_raw:
+        missing.append("тип_короба")
+    elif ac_boxes.normalize_variant(variant_raw) == "with_extension" and not params.get("толщина_фасада"):
+        missing.append("толщина_фасада")
+    return list(dict.fromkeys(missing))
+
+
+def _has_valid_ac_box_positions(params: dict[str, Any]) -> bool:
+    positions = params.get("positions")
+    if not isinstance(positions, list) or not positions:
+        return False
+    return all(_ac_box_position_mapping_is_complete(position) for position in positions[:3])
+
+
+def _ac_box_position_mapping_is_complete(position: Any) -> bool:
+    if not isinstance(position, dict):
+        return False
+    return all(position.get(key) for key in ("width", "height", "depth", "color", "quantity", "variant"))
+
+
+PRODUCT_RULES: dict[str, ProductIntakeRules] = {
+    registry.PRODUCT_AC_BOXES: ProductIntakeRules(
+        missing_for_confirmation=_missing_for_ac_boxes,
+        build_excel_params=_build_ac_boxes_excel_params,
+        render_order_summary=_render_ac_boxes_order_summary,
+        confirmation_blocker=_ac_boxes_confirmation_blocker,
+        field_options=(
+            FieldOptions(
+                field_name="тип_короба",
+                prompt="Выберите тип короба.",
+                missing_notice=(
+                    "Для коробов кондиционеров выберите тип расчёта.\n"
+                    "По умолчанию предлагаем короб с удлинителем: он используется для зданий с навесными "
+                    "вентилируемыми фасадами.\n"
+                    "Без удлинителя используется при монтаже на стену без утеплителя."
+                ),
+                choices=(
+                    FieldOptionChoice(
+                        label="С удлинителем",
+                        value="with_extension",
+                        callback_data="ac_box_variant_with_extension",
+                        edit_callback_data="edit_ac_box_variant_with_extension",
+                    ),
+                    FieldOptionChoice(
+                        label="Без удлинителя",
+                        value="without_extension",
+                        callback_data="ac_box_variant_without_extension",
+                        edit_callback_data="edit_ac_box_variant_without_extension",
+                    ),
+                ),
+            ),
+        ),
+    ),
+}

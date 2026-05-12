@@ -72,7 +72,7 @@ async def test_e2e_text_to_offer_with_mocked_external_writes(monkeypatch):
         "Тип продукта: Короба кондиционеров. Объект: ЖК Тест. "
         "Клиент: ООО Ромашка. Телефон: 79991234567. Количество: 2. "
         "Желаемая дата поставки: 20.05.2026. Город поставки: Хабаровск. "
-        "Длина: 2000. Ширина: 800. Глубина: 600."
+        "Ширина: 900. Высота: 600. Глубина: 550. Цвет: графит. Тип короба: без удлинителя."
     )
 
     confirmation = await intake.start_intake_flow(5, text, state)
@@ -86,6 +86,7 @@ async def test_e2e_text_to_offer_with_mocked_external_writes(monkeypatch):
     assert result["yougile_task_id"] == "task-123"
     assert [call[0] for call in calls] == ["excel", "sheets", "yougile_card", "yougile_pdf"]
     assert [(item["stage"], item["status"]) for item in operations] == [
+        ("contact", "completed"),
         ("excel", "completed"),
         ("sheets", "completed"),
         ("yougile_card", "completed"),

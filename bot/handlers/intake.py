@@ -23,8 +23,8 @@ from aiogram.types import (
 from bot import db
 from bot.config import config
 from bot.locks import stt_llm_queue
-from bot.products import registry
-from bot.services import contacts, excel, llm, sheets, stt, yougile
+from bot.products import intake_rules, registry
+from bot.services import contacts, drawing_selector, excel, llm, sheets, stt, yougile
 from bot.services.reporting import parse_date_str
 from bot.states import IntakeForm
 from bot.structured_logs import elapsed_ms, log_event
@@ -93,6 +93,16 @@ def _field_label(param_name: str) -> str:
         "цвет": "Цвет",
         "количество": "Количество",
     }
+    labels.update(
+        {
+            "ширина": "Ширина",
+            "высота": "Высота",
+            "глубина": "Глубина",
+            "цвет": "Цвет",
+            "тип_короба": "Тип короба",
+            "толщина_фасада": "Толщина фасада",
+        }
+    )
     return labels.get(param_name, param_name)
 
 
@@ -164,6 +174,9 @@ def _build_length_routing_notice(source_product: str, routed_product: str) -> st
 
 
 def _missing_for_confirmation(data: dict[str, Any]) -> list[str]:
+    product_missing = intake_rules.missing_for_confirmation(data)
+    if product_missing is not None:
+        return product_missing
     return llm._merge_missing_fields(
         {
             "product_type": data.get("product_type"),
@@ -311,6 +324,71 @@ def _build_confirm_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def _build_field_option_keyboard(option: intake_rules.FieldOptions | None, *, edit: bool) -> InlineKeyboardMarkup:
+    if option is None:
+        return InlineKeyboardMarkup(inline_keyboard=[])
+    rows = []
+    for choice in option.choices:
+        callback_data = choice.edit_callback_data if edit else choice.callback_data
+        rows.append([InlineKeyboardButton(text=choice.label, callback_data=callback_data)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _build_drawing_decision_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="Да", callback_data="drawing_yes"),
+                InlineKeyboardButton(text="Нет", callback_data="drawing_no"),
+            ]
+        ]
+    )
+
+
+def _build_resume_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="Продолжить", callback_data="resume_continue")],
+            [InlineKeyboardButton(text="Новая заявка", callback_data="resume_new")],
+        ]
+    )
+
+
+def _editable_fields_for_data(data: dict[str, Any]) -> list[str]:
+    fields = ["object_name", "client_name", "client_phone", "quantity", "delivery_date", "delivery_city"]
+    params = data.get("params") or {}
+    product_config = _product_config_for_data(data)
+    for field_name in product_config.required_params:
+        if field_name not in fields:
+            fields.append(field_name)
+    for field_name in params:
+        if field_name not in fields and field_name != "positions":
+            fields.append(field_name)
+    return fields
+
+
+def _build_edit_keyboard(data: dict[str, Any]) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for field_name in _editable_fields_for_data(data):
+        rows.append([InlineKeyboardButton(text=_field_label(field_name), callback_data=f"edit_field:{field_name}")])
+    rows.append([InlineKeyboardButton(text="Назад к проверке", callback_data="edit_back")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _render_edit_menu(data: dict[str, Any]) -> str:
+    lines = ["Что изменить?", ""]
+    for field_name in _editable_fields_for_data(data):
+        lines.append(f"- {_field_label(field_name)}: {_editable_field_value(data, field_name)}")
+    lines.extend(["", "Выберите поле кнопкой. Новое значение можно отправить текстом или голосом."])
+    return "\n".join(lines)
+
+
+def _editable_field_value(data: dict[str, Any], field_name: str) -> Any:
+    if field_name in ("object_name", "client_name", "client_phone", "quantity", "delivery_date", "delivery_city"):
+        return data.get(field_name) or "не указано"
+    return (data.get("params") or {}).get(field_name) or "не указано"
+
+
 def _make_notify(message: Message | None):
     async def _notify() -> None:
         if message is not None:
@@ -340,6 +418,9 @@ async def _notify_admin(bot: Bot, text: str) -> None:
 
 
 def _build_excel_params(data: dict[str, Any]) -> dict[str, Any]:
+    product_params = intake_rules.build_excel_params(data)
+    if product_params is not None:
+        return product_params
     params = dict(data.get("params", {}))
     product_config = _product_config_for_data(data)
     for key, value in product_config.defaults.items():
@@ -351,6 +432,9 @@ def _build_excel_params(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _render_order_summary(data: dict[str, Any]) -> str:
+    product_summary = intake_rules.render_order_summary(data)
+    if product_summary is not None:
+        return product_summary
     params = _build_excel_params(data)
     llm_critical: set[str] = set(data.get("llm_critical_fields") or [])
 
@@ -434,6 +518,10 @@ async def _request_order_confirmation(state: FSMContext) -> dict[str, Any]:
                 params[normalize_length_param] = str(length_mm)
                 await state.update_data(params=params)
                 data = await state.get_data()
+    if intake_rules.confirmation_blocker(data) == intake_rules.TOO_MANY_AC_BOX_POSITIONS:
+        await state.update_data(state_updated_at=time.time())
+        await state.set_state(IntakeForm.waiting_params)
+        return {"status": "too_many_ac_box_positions"}
     missing = _missing_for_confirmation(data)
     if missing:
         await state.update_data(missing=missing, state_updated_at=time.time())
@@ -505,6 +593,9 @@ async def start_intake_flow(
         if not extracted.get(required_field):
             missing.append(required_field)
     missing = list(dict.fromkeys(missing))
+    product_missing = intake_rules.missing_for_confirmation(extracted)
+    if product_missing is not None:
+        missing = product_missing
 
     # Apply policy table: re-ask invalid/ambiguous fields; collect LLM-extracted critical fields.
     extracted_fields: dict[str, llm.ExtractedField] = extracted.get("extracted_fields") or {}
@@ -557,6 +648,7 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
     product_type = data["product_type"]
     params = _build_excel_params(data)
     drawing_path = data.get("drawing_path")
+    drawing_selection = data.get("drawing_selection")
     request_id = int(data["request_id"])
     order_meta = _build_order_meta(data)
 
@@ -615,11 +707,18 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
             "retry_action": RETRY_BUTTON_TEXT,
         }
 
-    contact = await contacts.search_contact(contact_name)
-    if contact is None:
-        contact_id = await contacts.create_contact(contact_name, contact_phone)
-    else:
-        contact_id = int(contact["id"])
+    contact_result = await _run_step(
+        user_id,
+        request_id,
+        "contacts",
+        _get_or_create_contact_id,
+        contact_name,
+        contact_phone,
+        operation_stage="contact",
+    )
+    if isinstance(contact_result, dict):
+        return contact_result
+    contact_id = int(contact_result)
 
     await state.update_data(contact_id=contact_id)
 
@@ -698,6 +797,18 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
         )
         if isinstance(step_result, dict):
             return step_result
+        if isinstance(drawing_selection, dict):
+            step_result = await _run_step(
+                user_id,
+                request_id,
+                "yougile",
+                yougile.append_drawing_selection,
+                yougile_task_id,
+                drawing_selection,
+                operation_stage="yougile_drawing_selection",
+            )
+            if isinstance(step_result, dict):
+                return step_result
 
     await db.update_request(request_id, "completed", product_type=product_type, contact_id=contact_id)
     await db.update_request_draft_status(request_id, "completed")
@@ -759,6 +870,10 @@ async def _maybe_continue_after_collection(user_id: int, state: FSMContext, noti
     if _requires_defaults_confirmation(data) and not data.get("defaults_confirmed"):
         await state.set_state(IntakeForm.waiting_defaults_confirm)
         return {"status": "confirm_defaults", "summary": _render_defaults_summary(data)}
+    if not data.get("dry_run") and not data.get("drawing_confirmed") and not data.get("drawing_path"):
+        await state.set_state(IntakeForm.waiting_drawing_decision)
+        await state.update_data(state_updated_at=time.time())
+        return {"status": "ask_drawing"}
     return await continue_after_params(user_id, state, notify=notify)
 
 
@@ -855,10 +970,55 @@ async def answer_missing_param(state: FSMContext, answer: str) -> dict[str, Any]
     return {"status": "ready" if not missing else "need_params", "missing": missing, "params": params}
 
 
+async def apply_edit_value(state: FSMContext, answer: str) -> dict[str, Any]:
+    data = await state.get_data()
+    field_name = data.get("edit_field")
+    if not isinstance(field_name, str) or not field_name:
+        return {"status": "need_edit_field"}
+
+    params = dict(data.get("params", {}))
+    extra: dict[str, Any] = {"edit_field": None, "state_updated_at": time.time()}
+
+    if field_name == "object_name":
+        extra["object_name"] = llm._extract_object_name(answer) or answer
+    elif field_name == "client_name":
+        extra["client_name"] = llm._extract_client_name(answer) or answer
+    elif field_name == "client_phone":
+        extra["client_phone"] = answer.strip()
+    elif field_name == "quantity":
+        extra["quantity"] = llm._extract_quantity(answer) or answer.strip()
+    elif field_name == "delivery_date":
+        delivery_date = llm._extract_delivery_date(answer) or answer.strip()
+        if parse_date_str(delivery_date) is None:
+            return {"status": "invalid_date", "param_name": field_name}
+        extra["delivery_date"] = delivery_date
+    elif field_name == "delivery_city":
+        extra["delivery_city"] = llm._extract_delivery_city(answer) or answer.strip()
+    else:
+        extracted_params = llm._extract_params_from_text(answer, data.get("product_type")) or {}
+        params[field_name] = extracted_params.get(field_name) or answer.strip()
+        extra["params"] = params
+
+    await state.update_data(**extra)
+    return {"status": "ready"}
+
+
 async def handle_drawing_without_text(state: FSMContext, drawing_path: str) -> dict[str, Any]:
     await state.set_state(IntakeForm.waiting_drawing)
     await state.update_data(drawing_path=drawing_path, state_updated_at=time.time())
     return {"status": "pending_drawing", "drawing_path": drawing_path}
+
+
+def _select_drawing_for_state(
+    data: dict[str, Any],
+    drawing_path: str,
+    page_number: int | None = None,
+) -> drawing_selector.DrawingSelection:
+    return drawing_selector.select_drawing(
+        drawing_path,
+        str(data.get("product_type") or "unknown product"),
+        page_number=page_number,
+    )
 
 
 def _drawing_target_path(user_id: int, suffix: str) -> str:
@@ -945,6 +1105,13 @@ async def _run_step(
         }
 
 
+async def _get_or_create_contact_id(contact_name: str, contact_phone: str | None) -> int:
+    contact = await contacts.search_contact(contact_name)
+    if contact is None:
+        return int(await contacts.create_contact(contact_name, contact_phone))
+    return int(contact["id"])
+
+
 def _fields_found(extracted: dict[str, Any]) -> list[str]:
     found: list[str] = []
     for key in ("product_type", "client_name", "client_phone", "object_name", "quantity", "delivery_date", "delivery_city"):
@@ -1023,13 +1190,24 @@ async def _send_intake_response(message: Message, result: dict[str, Any]) -> Non
             text = _render_missing_prompt(missing)
             if result.get("notice"):
                 text = f"{result['notice']}\n\n{text}"
-            await message.answer(text)
+            option = intake_rules.option_for_missing(missing)
+            reply_markup = _build_field_option_keyboard(option, edit=False) if option else None
+            if option and option.missing_notice:
+                text = f"{option.missing_notice}\n\n{text}"
+            await message.answer(text, reply_markup=reply_markup)
     elif status == "invalid_date":
         await message.answer("Неверный формат даты. Используйте ДД.ММ.ГГГГ.")
     elif status == "confirm_defaults":
         await message.answer(result["summary"], reply_markup=_build_defaults_keyboard())
     elif status == "confirm_order":
         await message.answer(result["summary"], reply_markup=_build_confirm_keyboard())
+    elif status == "ask_drawing":
+        await message.answer("Есть чертёж для этой заявки?", reply_markup=_build_drawing_decision_keyboard())
+    elif status == "too_many_ac_box_positions":
+        await message.answer(
+            "В одном расчёте можно посчитать до 3 разных размеров коробов. "
+            "Разделите заявку: первые 3 размера отдельным расчётом, остальные — новым расчётом."
+        )
     elif status == "completed":
         pdf_path = result.get("pdf_path")
         if pdf_path and Path(pdf_path).exists():
@@ -1090,11 +1268,30 @@ async def _handle_waiting_param_input(message: Message, state: FSMContext, text:
         text = _render_missing_prompt(result["missing"])
         if result.get("notice"):
             text = f"{result['notice']}\n\n{text}"
-        await message.answer(text)
+        option = intake_rules.option_for_missing(result["missing"])
+        reply_markup = _build_field_option_keyboard(option, edit=False) if option else None
+        await message.answer(text, reply_markup=reply_markup)
         return
 
     confirmation = await _request_order_confirmation(state)
     await _send_intake_response(message, confirmation)
+
+
+async def _offer_resume_if_needed(message: Message, state: FSMContext, pending_text: str) -> bool:
+    draft = await db.get_latest_request_draft(message.from_user.id)
+    if draft is None:
+        return False
+    await state.update_data(
+        pending_resume_request_id=int(draft["request_id"]),
+        pending_intake_text=pending_text,
+        state_updated_at=time.time(),
+    )
+    await state.set_state(IntakeForm.waiting_resume_confirm)
+    await message.answer(
+        f"Есть незавершённая заявка #{draft['request_id']} по продукту {draft['product_type']}. Продолжить её или начать новую?",
+        reply_markup=_build_resume_keyboard(),
+    )
+    return True
 
 
 @router.callback_query(IntakeForm.waiting_defaults_confirm, F.data == "defaults_keep")
@@ -1115,6 +1312,42 @@ async def on_defaults_keep(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer("Принято")
 
 
+@router.callback_query(IntakeForm.waiting_resume_confirm, F.data == "resume_continue")
+async def on_resume_continue(callback: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    request_id = data.get("pending_resume_request_id")
+    result = await resume_draft(
+        callback.from_user.id,
+        state,
+        request_id=int(request_id) if request_id is not None else None,
+        notify=_make_notify(callback.message),
+    )
+    if callback.message:
+        await _send_intake_response(callback.message, result)
+    await callback.answer("Продолжаю")
+
+
+@router.callback_query(IntakeForm.waiting_resume_confirm, F.data == "resume_new")
+async def on_resume_new(callback: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    pending_text = str(data.get("pending_intake_text") or "").strip()
+    await state.clear()
+    if not pending_text:
+        if callback.message:
+            await callback.message.answer("Отправьте новую заявку текстом или голосом.")
+        await callback.answer("Новая заявка")
+        return
+    result = await start_intake_flow(
+        callback.from_user.id,
+        pending_text,
+        state,
+        notify=_make_notify(callback.message),
+    )
+    if callback.message:
+        await _send_intake_response(callback.message, result)
+    await callback.answer("Начинаю новую")
+
+
 @router.callback_query(IntakeForm.waiting_confirm, F.data == "confirm_send")
 async def on_confirm_send(callback: CallbackQuery, state: FSMContext) -> None:
     final = await _maybe_continue_after_collection(
@@ -1129,10 +1362,49 @@ async def on_confirm_send(callback: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(IntakeForm.waiting_confirm, F.data == "confirm_edit")
 async def on_confirm_edit(callback: CallbackQuery, state: FSMContext) -> None:
-    await state.clear()
+    data = await state.get_data()
+    await state.update_data(state_updated_at=time.time())
     if callback.message:
-        await callback.message.answer("Хорошо. Отправьте заявку заново одним сообщением или голосом.")
-    await callback.answer("Заявка сброшена")
+        await callback.message.answer(_render_edit_menu(data), reply_markup=_build_edit_keyboard(data))
+    await callback.answer("Выберите поле")
+
+
+@router.callback_query(IntakeForm.waiting_confirm, F.data.startswith("edit_field:"))
+async def on_edit_field(callback: CallbackQuery, state: FSMContext) -> None:
+    field_name = str(callback.data or "").split(":", 1)[1]
+    await state.update_data(edit_field=field_name, state_updated_at=time.time())
+    await state.set_state(IntakeForm.waiting_edit_value)
+    if callback.message:
+        option = intake_rules.option_for_field(field_name)
+        if option:
+            await callback.message.answer(
+                option.prompt,
+                reply_markup=_build_field_option_keyboard(option, edit=True),
+            )
+        else:
+            await callback.message.answer(f"Введите новое значение для поля «{_field_label(field_name)}».")
+    await callback.answer("Жду значение")
+
+
+@router.callback_query(IntakeForm.waiting_edit_value, F.data.startswith("edit_ac_box_variant_"))
+async def on_edit_ac_box_variant(callback: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    params = dict(data.get("params", {}))
+    variant = intake_rules.option_value_from_callback(str(callback.data or "")) or "with_extension"
+    params = intake_rules.set_ac_box_variant(params, variant)
+    await state.update_data(params=params, edit_field=None, state_updated_at=time.time())
+    if callback.message:
+        confirmation = await _request_order_confirmation(state)
+        await _send_intake_response(callback.message, confirmation)
+    await callback.answer("Принято")
+
+
+@router.callback_query(IntakeForm.waiting_confirm, F.data == "edit_back")
+async def on_edit_back(callback: CallbackQuery, state: FSMContext) -> None:
+    confirmation = await _request_order_confirmation(state)
+    if callback.message:
+        await _send_intake_response(callback.message, confirmation)
+    await callback.answer("Возвращаю проверку")
 
 
 @router.callback_query(IntakeForm.waiting_confirm, F.data == "confirm_cancel")
@@ -1143,6 +1415,41 @@ async def on_confirm_cancel(callback: CallbackQuery, state: FSMContext) -> None:
     if callback.message:
         await callback.message.answer("Отменить текущую заявку?", reply_markup=_build_cancel_keyboard())
     await callback.answer()
+
+
+@router.callback_query(IntakeForm.waiting_params, F.data.startswith("ac_box_variant_"))
+async def on_ac_box_variant(callback: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    params = dict(data.get("params", {}))
+    variant = intake_rules.option_value_from_callback(str(callback.data or "")) or "with_extension"
+    params = intake_rules.set_ac_box_variant(params, variant)
+    await state.update_data(params=params, state_updated_at=time.time())
+    if callback.message:
+        confirmation = await _request_order_confirmation(state)
+        await _send_intake_response(callback.message, confirmation)
+    await callback.answer("Принято")
+
+
+@router.callback_query(IntakeForm.waiting_drawing_decision, F.data == "drawing_yes")
+async def on_drawing_yes(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.set_state(IntakeForm.waiting_drawing_upload)
+    await state.update_data(drawing_confirmed=False, state_updated_at=time.time())
+    if callback.message:
+        await callback.message.answer("Прикрепите чертёж файлом PDF, PNG или JPG.")
+    await callback.answer("Жду файл")
+
+
+@router.callback_query(IntakeForm.waiting_drawing_decision, F.data == "drawing_no")
+async def on_drawing_no(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.update_data(drawing_confirmed=True, drawing_path=None, state_updated_at=time.time())
+    final = await continue_after_params(
+        callback.from_user.id,
+        state,
+        notify=_make_notify(callback.message),
+    )
+    if callback.message:
+        await _send_intake_response(callback.message, final)
+    await callback.answer("Продолжаю без чертежа")
 
 
 @router.callback_query(IntakeForm.waiting_defaults_confirm, F.data == "defaults_noop")
@@ -1225,6 +1532,25 @@ async def on_default_color(message: Message, state: FSMContext) -> None:
     await _send_intake_response(message, final)
 
 
+@router.message(IntakeForm.waiting_edit_value, F.text)
+async def on_edit_value(message: Message, state: FSMContext) -> None:
+    await _handle_edit_value_input(message, state, message.text or "")
+
+
+async def _handle_edit_value_input(message: Message, state: FSMContext, text: str) -> None:
+    result = await apply_edit_value(state, text)
+    if result["status"] == "invalid_date":
+        await message.answer("Неверный формат даты. Используйте ДД.ММ.ГГГГ.")
+        return
+    if result["status"] == "need_edit_field":
+        data = await state.get_data()
+        await state.set_state(IntakeForm.waiting_confirm)
+        await message.answer(_render_edit_menu(data), reply_markup=_build_edit_keyboard(data))
+        return
+    confirmation = await _request_order_confirmation(state)
+    await _send_intake_response(message, confirmation)
+
+
 @router.message(IntakeForm.waiting_drawing, F.text)
 async def on_drawing_description(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
@@ -1240,6 +1566,89 @@ async def on_drawing_description(message: Message, state: FSMContext) -> None:
     await _send_intake_response(message, result)
 
 
+@router.message(IntakeForm.waiting_drawing_upload, F.photo)
+async def on_drawing_upload_photo(message: Message, bot: Bot, state: FSMContext) -> None:
+    photo = message.photo[-1]
+    file_info = await bot.get_file(photo.file_id)
+    tmp_path = _drawing_target_path(message.from_user.id, ".jpg")
+    await bot.download_file(file_info.file_path, destination=tmp_path)
+    data = await state.get_data()
+    selection = _select_drawing_for_state(data, tmp_path)
+    await state.update_data(
+        drawing_original_path=tmp_path,
+        drawing_path=selection.selected_image_path,
+        drawing_selection=selection.to_dict(),
+        drawing_confirmed=True,
+        state_updated_at=time.time(),
+    )
+    final = await continue_after_params(message.from_user.id, state, notify=_make_notify(message))
+    await _send_intake_response(message, final)
+
+
+@router.message(IntakeForm.waiting_drawing_upload, F.document)
+async def on_drawing_upload_document(message: Message, bot: Bot, state: FSMContext) -> None:
+    document: Document = message.document
+    suffix = Path(document.file_name or "").suffix.lower()
+    supported = {".pdf", ".png", ".jpg", ".jpeg"}
+    if suffix not in supported:
+        await message.answer("Поддерживаются чертежи в JPG, PNG или PDF.")
+        return
+    file_info = await bot.get_file(document.file_id)
+    tmp_path = _drawing_target_path(message.from_user.id, suffix)
+    await bot.download_file(file_info.file_path, destination=tmp_path)
+    data = await state.get_data()
+    selection = _select_drawing_for_state(data, tmp_path)
+    if selection.fallback_needed:
+        await state.update_data(
+            drawing_original_path=tmp_path,
+            drawing_selection=selection.to_dict(),
+            drawing_confirmed=False,
+            state_updated_at=time.time(),
+        )
+        await state.set_state(IntakeForm.waiting_drawing_page)
+        await message.answer(
+            f"В PDF {selection.page_count} страниц. Укажите номер страницы с чертежом для этого продукта."
+        )
+        return
+    await state.update_data(
+        drawing_original_path=tmp_path,
+        drawing_path=selection.selected_image_path,
+        drawing_selection=selection.to_dict(),
+        drawing_confirmed=True,
+        state_updated_at=time.time(),
+    )
+    final = await continue_after_params(message.from_user.id, state, notify=_make_notify(message))
+    await _send_intake_response(message, final)
+
+
+@router.message(IntakeForm.waiting_drawing_upload)
+async def on_drawing_upload_other(message: Message) -> None:
+    await message.answer("Прикрепите чертёж файлом PDF, PNG или JPG.")
+
+
+@router.message(IntakeForm.waiting_drawing_page, F.text)
+async def on_drawing_page(message: Message, state: FSMContext) -> None:
+    data = await state.get_data()
+    original_path = data.get("drawing_original_path")
+    digits = "".join(ch for ch in (message.text or "") if ch.isdigit())
+    if not original_path or not digits:
+        await message.answer("Укажите номер страницы числом.")
+        return
+    try:
+        selection = _select_drawing_for_state(data, str(original_path), page_number=int(digits))
+    except ValueError as exc:
+        await message.answer(str(exc))
+        return
+    await state.update_data(
+        drawing_path=selection.selected_image_path,
+        drawing_selection=selection.to_dict(),
+        drawing_confirmed=True,
+        state_updated_at=time.time(),
+    )
+    final = await continue_after_params(message.from_user.id, state, notify=_make_notify(message))
+    await _send_intake_response(message, final)
+
+
 @router.message(F.voice, StateFilter(None))
 async def on_voice(message: Message, bot: Bot, state: FSMContext) -> None:
     file_info = await bot.get_file(message.voice.file_id)
@@ -1252,6 +1661,8 @@ async def on_voice(message: Message, bot: Bot, state: FSMContext) -> None:
         os.unlink(tmp_path)
     if len(text) < STT_MIN_LENGTH:
         await message.answer(STT_TOO_SHORT_TEXT)
+        return
+    if await _offer_resume_if_needed(message, state, text):
         return
     await message.answer(_llm_processing_text())
     result = await start_intake_flow(
@@ -1316,6 +1727,22 @@ async def on_waiting_param_voice(message: Message, bot: Bot, state: FSMContext) 
     await _handle_waiting_param_input(message, state, text)
 
 
+@router.message(IntakeForm.waiting_edit_value, F.voice)
+async def on_edit_value_voice(message: Message, bot: Bot, state: FSMContext) -> None:
+    file_info = await bot.get_file(message.voice.file_id)
+    with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as tmp:
+        tmp_path = tmp.name
+    await bot.download_file(file_info.file_path, destination=tmp_path)
+    try:
+        text = await stt.transcribe(tmp_path)
+    finally:
+        os.unlink(tmp_path)
+    if len(text) < STT_MIN_LENGTH:
+        await message.answer(STT_TOO_SHORT_TEXT)
+        return
+    await _handle_edit_value_input(message, state, text)
+
+
 @router.callback_query(F.data == "retry")
 async def on_retry(callback: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
@@ -1357,6 +1784,8 @@ async def on_document(message: Message, bot: Bot, state: FSMContext) -> None:
 
 @router.message(F.text & ~F.text.startswith("/"), StateFilter(None))
 async def on_text(message: Message, state: FSMContext) -> None:
+    if await _offer_resume_if_needed(message, state, message.text or ""):
+        return
     await message.answer(_llm_processing_text())
     result = await start_intake_flow(
         message.from_user.id,

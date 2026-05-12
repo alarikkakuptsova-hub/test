@@ -73,6 +73,38 @@ def test_fill_and_export_uses_known_calculator_file(monkeypatch):
     assert resolved == calculator.resolve()
 
 
+def test_resolve_calculator_path_uses_ac_box_without_extension_variant(monkeypatch):
+    calculators_dir = Path('tests_artifacts/calculators-ac-variant')
+    calculators_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(excel.config, 'CALCULATORS_DIR', str(calculators_dir))
+    filename = excel.CALCULATOR_VARIANTS[excel.PRODUCT_AC_BOXES]['без_удлинителя']
+    calculator = calculators_dir / filename
+    calculator.write_text('stub', encoding='utf-8')
+
+    resolved = excel._resolve_calculator_path(
+        excel.PRODUCT_AC_BOXES,
+        {'тип_короба': 'without_extension'},
+    )
+
+    assert resolved == calculator.resolve()
+
+
+def test_resolve_calculator_path_uses_ac_box_position_variant(monkeypatch):
+    calculators_dir = Path('tests_artifacts/calculators-ac-position-variant')
+    calculators_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(excel.config, 'CALCULATORS_DIR', str(calculators_dir))
+    filename = excel.CALCULATOR_VARIANTS[excel.PRODUCT_AC_BOXES]['с_удлинителем']
+    calculator = calculators_dir / filename
+    calculator.write_text('stub', encoding='utf-8')
+
+    resolved = excel._resolve_calculator_path(
+        excel.PRODUCT_AC_BOXES,
+        {'positions': [{'variant': 'with_extension'}]},
+    )
+
+    assert resolved == calculator.resolve()
+
+
 def test_resolve_calculator_sync_product_routes_long_balcony_to_smoke_passages():
     resolved = excel._resolve_calculator_sync_product(
         excel.PRODUCT_BALCONIES,
@@ -216,6 +248,130 @@ def test_fill_params_uses_smoke_passage_cells():
     assert smoke['C17'].value == '2'
 
 
+def test_fill_params_uses_ac_box_without_extension_blocks():
+    workbook = DummyWorkbook()
+
+    excel._fill_params(
+        workbook,
+        excel.PRODUCT_AC_BOXES,
+        {
+            "positions": [
+                {
+                    "variant": "without_extension",
+                    "width": "900",
+                    "height": "600",
+                    "depth": "550",
+                    "color": "графит",
+                    "quantity": "20",
+                },
+                {
+                    "variant": "without_extension",
+                    "width": "800",
+                    "height": "500",
+                    "depth": "450",
+                    "color": "белый",
+                    "quantity": "5",
+                },
+            ]
+        },
+    )
+
+    boxes = workbook.sheets["Короба"].cells
+    assert boxes["C3"].value == "600"
+    assert boxes["C4"].value == "550"
+    assert boxes["C5"].value == "900"
+    assert boxes["C6"].value == "0"
+    assert boxes["C11"].value == "7024"
+    assert boxes["C14"].value == "20"
+    assert boxes["C35"].value == "500"
+    assert boxes["C36"].value == "450"
+    assert boxes["C37"].value == "800"
+    assert boxes["C38"].value == "0"
+    assert boxes["C43"].value == "9003"
+    assert boxes["C46"].value == "5"
+
+
+def test_fill_params_uses_ac_box_with_extension_blocks():
+    workbook = DummyWorkbook()
+
+    excel._fill_params(
+        workbook,
+        excel.PRODUCT_AC_BOXES,
+        {
+            "positions": [
+                {
+                    "variant": "with_extension",
+                    "width": "1000",
+                    "height": "700",
+                    "depth": "600",
+                    "facade_thickness": "300",
+                    "color": "RAL 9005",
+                    "quantity": "12",
+                },
+                {
+                    "variant": "with_extension",
+                    "width": "900",
+                    "height": "600",
+                    "depth": "550",
+                    "facade_thickness": "250",
+                    "color": "шоколад",
+                    "quantity": "7",
+                },
+            ]
+        },
+    )
+
+    boxes = workbook.sheets["Короба"].cells
+    assert boxes["C3"].value == "700"
+    assert boxes["C4"].value == "600"
+    assert boxes["C5"].value == "1000"
+    assert boxes["C6"].value == "300"
+    assert boxes["C11"].value == "9005"
+    assert boxes["C14"].value == "12"
+    assert boxes["C36"].value == "600"
+    assert boxes["C37"].value == "550"
+    assert boxes["C38"].value == "900"
+    assert boxes["C39"].value == "250"
+    assert boxes["C44"].value == "8017"
+    assert boxes["C47"].value == "7"
+
+
+def test_fill_params_writes_extra_kp_rows_for_more_than_three_colors_same_size():
+    workbook = DummyWorkbook()
+
+    excel._fill_params(
+        workbook,
+        excel.PRODUCT_AC_BOXES,
+        {
+            "positions": [
+                {
+                    "variant": "without_extension",
+                    "width": "900",
+                    "height": "600",
+                    "depth": "550",
+                    "color": color,
+                    "quantity": quantity,
+                }
+                for color, quantity in (("7024", "10"), ("9003", "5"), ("8017", "3"), ("9005", "2"))
+            ]
+        },
+    )
+
+    boxes = workbook.sheets["Короба"].cells
+    kp = workbook.sheets["КП"].cells
+    assert boxes["C3"].value == "600"
+    assert boxes["C4"].value == "550"
+    assert boxes["C5"].value == "900"
+    assert boxes["C11"].value == "7024"
+    assert "C35" not in boxes
+    assert kp["B10"].value == "КОРОБ КОНДИЦИОНЕРА БЕЗ УДЛИНИТЕЛЯ"
+    assert kp["F10"].value == "9003"
+    assert kp["G10"].value == "5"
+    assert kp["H10"].value == "=Короба!C13"
+    assert kp["I10"].value == "=G10*H10"
+    assert kp["F12"].value == "9005"
+
+
 def test_write_order_meta_populates_kp_sheet():
     workbook = DummyWorkbook()
 
@@ -326,7 +482,11 @@ def test_prepare_drawing_asset_returns_original_for_image():
 
 
 def test_prepare_drawing_asset_renders_pdf(monkeypatch):
-    monkeypatch.setattr(excel, "fitz", type("FakeFitz", (), {"open": lambda path: DummyDoc(), "Matrix": lambda x, y: (x, y)}))
+    monkeypatch.setattr(
+        excel.drawing_selector,
+        "fitz",
+        type("FakeFitz", (), {"open": lambda path: DummyDoc(), "Matrix": lambda x, y: (x, y)}),
+    )
     pdf_path = Path("tests_artifacts") / "drawing.pdf"
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
     pdf_path.write_bytes(b"%PDF-1.4 test")

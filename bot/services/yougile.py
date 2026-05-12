@@ -66,6 +66,13 @@ async def attach_drawing(task_id: str, drawing_path: str) -> str:
     return await _attach_file_to_task(task_id, drawing_path, label="Чертёж", description_prefix="Чертёж")
 
 
+async def append_drawing_selection(task_id: str, selection: dict[str, Any]) -> str:
+    lines = _build_drawing_selection_notes(selection)
+    for line in lines:
+        await _append_description_link(task_id, line)
+    return "drawing-selection-note"
+
+
 async def create_manager_task(contact_name: str, product_type: str) -> str:
     payload = {
         "title": f"Связаться: {contact_name}",
@@ -183,6 +190,22 @@ async def _append_description_link(task_id: str, line: str) -> None:
 
 def _build_description_file_note(label: str, filename: str) -> str:
     return f"{label}: {filename}"
+
+
+def _build_drawing_selection_notes(selection: dict[str, Any]) -> list[str]:
+    source = selection.get("source_filename")
+    page = selection.get("source_page")
+    confidence = selection.get("confidence")
+    reason = selection.get("reason")
+    lines = []
+    if source:
+        page_suffix = f", страница {page}" if page else ""
+        lines.append(f"Чертёж выбран: {source}{page_suffix}")
+    if confidence:
+        lines.append(f"Чертёж уверенность: {confidence}")
+    if reason:
+        lines.append(f"Чертёж причина выбора: {reason}")
+    return lines
 
 
 def _build_description(contact_name: str, product_type: str, params: dict) -> str:

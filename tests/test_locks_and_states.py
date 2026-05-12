@@ -47,22 +47,32 @@ def test_intake_form_states_declared():
     states = {
         IntakeForm.waiting_product_type.state,
         IntakeForm.waiting_params.state,
+        IntakeForm.waiting_resume_confirm.state,
         IntakeForm.waiting_confirm.state,
         IntakeForm.waiting_client_name.state,
         IntakeForm.waiting_client_confirm.state,
+        IntakeForm.waiting_edit_value.state,
         IntakeForm.waiting_cancel_confirm.state,
         IntakeForm.waiting_drawing.state,
+        IntakeForm.waiting_drawing_decision.state,
+        IntakeForm.waiting_drawing_upload.state,
+        IntakeForm.waiting_drawing_page.state,
         IntakeForm.waiting_next_date.state,
     }
 
     assert states == {
         "IntakeForm:waiting_product_type",
         "IntakeForm:waiting_params",
+        "IntakeForm:waiting_resume_confirm",
         "IntakeForm:waiting_confirm",
         "IntakeForm:waiting_client_name",
         "IntakeForm:waiting_client_confirm",
+        "IntakeForm:waiting_edit_value",
         "IntakeForm:waiting_cancel_confirm",
         "IntakeForm:waiting_drawing",
+        "IntakeForm:waiting_drawing_decision",
+        "IntakeForm:waiting_drawing_upload",
+        "IntakeForm:waiting_drawing_page",
         "IntakeForm:waiting_next_date",
     }
 

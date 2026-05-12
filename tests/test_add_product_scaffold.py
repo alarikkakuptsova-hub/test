@@ -20,6 +20,7 @@ def _valid_spec() -> dict:
         "delivery_city_cell": ["КП", "B1"],
         "yougile_column": "test-column",
         "calculator_file": "calculator.xlsx",
+        "calculator_variants": {},
         "calculator_titles": ["Calculator card"],
         "defaults": {},
         "critical_fields": ["delivery_date", "client_name"],
@@ -71,6 +72,24 @@ def test_missing_param_examples_are_reported():
 
     assert missing == ["нестандартный_параметр"]
     assert "bot/products/fixtures.py" in checklist
+
+
+def test_build_product_config_preserves_calculator_variants():
+    spec = _valid_spec()
+    spec["calculator_variants"] = {
+        "main": "calculator.xlsx",
+        "alternate": "alternate.xlsx",
+    }
+
+    product = add_product_scaffold.build_product_config(spec)
+    rendered = add_product_scaffold.render_product_config(product)
+
+    assert product.calculator_variants == {
+        "main": "calculator.xlsx",
+        "alternate": "alternate.xlsx",
+    }
+    assert "calculator_variants=" in rendered
+    assert "alternate.xlsx" in rendered
 
 
 def test_main_prints_scaffold_from_json_file(capsys):

@@ -130,6 +130,7 @@ def build_product_config(spec: dict[str, Any]) -> registry.ProductConfig:
         yougile_column=_expect_str(spec, "yougile_column"),
         calculator_file=_expect_str(spec, "calculator_file"),
         calculator_titles=_tuple_of_str(spec, "calculator_titles"),
+        calculator_variants=_dict_of_str(spec.get("calculator_variants", {}), "calculator_variants"),
         defaults=_dict(spec.get("defaults", {}), "defaults"),
         critical_fields=frozenset(_tuple_of_str(
             spec,
@@ -176,6 +177,8 @@ def render_product_config(product: registry.ProductConfig) -> str:
     ]
     if product.defaults:
         lines.append(f"    defaults={_dict_repr(product.defaults)},")
+    if product.calculator_variants:
+        lines.append(f"    calculator_variants={_dict_repr(product.calculator_variants)},")
     if product.quantity_param:
         lines.append(f"    quantity_param={product.quantity_param!r},")
     if product.normalize_length_param:
@@ -249,6 +252,16 @@ def _dict(value: Any, key: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ScaffoldError(f"{key} must be an object")
     return dict(value)
+
+
+def _dict_of_str(value: Any, key: str) -> dict[str, str]:
+    raw = _dict(value, key)
+    for item_key, item_value in raw.items():
+        if not isinstance(item_key, str) or not item_key.strip():
+            raise ScaffoldError(f"{key} keys must be non-empty strings")
+        if not isinstance(item_value, str) or not item_value.strip():
+            raise ScaffoldError(f"{key}.{item_key} must be a non-empty string")
+    return dict(raw)
 
 
 def _param_map(value: Any) -> dict[str, tuple[str, str]]:

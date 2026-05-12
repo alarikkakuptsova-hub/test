@@ -38,7 +38,7 @@ def test_build_catalog_hint_lists_products_with_param_names():
     catalog = llm._build_catalog_hint()
 
     assert f"- {llm.PRODUCT_BALCONIES} (params: длина)" in catalog
-    assert f"- {llm.PRODUCT_AC_BOXES} (params: длина, ширина, глубина)" in catalog
+    assert f"- {llm.PRODUCT_AC_BOXES} (params: ширина, высота, глубина, цвет, тип_короба)" in catalog
 
 
 def test_build_prompt_tells_llm_to_fill_only_missing_when_product_known():
@@ -190,6 +190,84 @@ def test_generated_product_fixture_pre_extracts_required_params(fixture):
     assert result["delivery_city"] == "Хабаровск"
     for param_name, expected_value in fixture.expected_params.items():
         assert result["params"][param_name] == expected_value
+
+
+def test_ac_boxes_voice_style_pre_extracts_dimensions_color_and_variant():
+    text = (
+        "Северный, короба под кондиционеры без удлинителя. "
+        "Ширина девятьсот, высота шестьсот, глубина пятьсот пятьдесят. "
+        "Двадцать штук, цвет графит. Клиент Ромашка, Владивосток, нужно к двадцатому мая."
+    )
+
+    result = llm._pre_extract_from_text(text)
+
+    assert result["product_type"] == llm.PRODUCT_AC_BOXES
+    assert result["quantity"] == 20
+    assert result["params"]["ширина"] == "900"
+    assert result["params"]["высота"] == "600"
+    assert result["params"]["глубина"] == "550"
+    assert result["params"]["цвет"] == "7024"
+    assert result["params"]["тип_короба"] == "without_extension"
+
+
+def test_ac_boxes_with_extension_pre_extracts_facade_and_white_color():
+    text = (
+        "По объекту Атлант нужны короба с удлинителем, фасад триста миллиметров. "
+        "Ширина 1000, высота 700, вынос 600. Цвет белый, 12 штук. "
+        "Клиент Строй ДВ, город Хабаровск, поставка на 15 июня."
+    )
+
+    result = llm._pre_extract_from_text(text)
+
+    assert result["product_type"] == llm.PRODUCT_AC_BOXES
+    assert result["quantity"] == 12
+    assert result["params"]["ширина"] == "1000"
+    assert result["params"]["высота"] == "700"
+    assert result["params"]["глубина"] == "600"
+    assert result["params"]["цвет"] == "9003"
+    assert result["params"]["толщина_фасада"] == "300"
+    assert result["params"]["тип_короба"] == "with_extension"
+
+
+def test_ac_boxes_pre_extracts_three_positions():
+    text = (
+        "Короба кондиционеров без удлинителя. Объект ЖК Трио. Клиент ООО Монтаж. "
+        "Город Хабаровск, поставка 20.05.2026. "
+        "Короб 1 ширина 900 высота 600 глубина 550 цвет графит 10 шт. "
+        "Короб 2 ширина 1000 высота 700 глубина 600 цвет белый 5 шт. "
+        "Короб 3 ширина 800 высота 500 глубина 500 цвет шоколад 2 шт."
+    )
+
+    result = llm._pre_extract_from_text(text)
+
+    assert result["product_type"] == llm.PRODUCT_AC_BOXES
+    assert result["missing"] == []
+    assert result["params"]["positions"] == [
+        {
+            "width": "900",
+            "height": "600",
+            "depth": "550",
+            "color": "7024",
+            "quantity": "10",
+            "variant": "without_extension",
+        },
+        {
+            "width": "1000",
+            "height": "700",
+            "depth": "600",
+            "color": "9003",
+            "quantity": "5",
+            "variant": "without_extension",
+        },
+        {
+            "width": "800",
+            "height": "500",
+            "depth": "500",
+            "color": "8017",
+            "quantity": "2",
+            "variant": "without_extension",
+        },
+    ]
 
 
 @pytest.mark.asyncio

@@ -11,6 +11,7 @@ import httpx
 
 from bot.config import config
 from bot.locks import stt_llm_queue
+from bot.products.colors import normalize_color
 from bot.products.registry import (
     PARAM_MAP,
     PRODUCT_AC_BOXES,
@@ -319,12 +320,20 @@ def _extract_params_from_text(text: str, product_type: str | None) -> dict[str, 
     candidate_keys = REQUIRED_PARAMS.get(product_type, [])
     params: dict[str, Any] = {}
 
+    if product_type == PRODUCT_AC_BOXES:
+        params.update(_extract_ac_box_params_from_text(text))
+
     for key in candidate_keys:
+        if key in params:
+            continue
         for pattern in PARAM_PATTERNS.get(key, ()):
             match = re.search(pattern, text, re.IGNORECASE)
             if match:
                 params[key] = match.group(1).strip(" \"'")
                 break
+
+    if "цвет" in params:
+        params["цвет"] = normalize_color(str(params["цвет"])) or params["цвет"]
 
     if "материал" in candidate_keys and "материал" not in params:
         lowered = text.casefold()
@@ -334,6 +343,186 @@ def _extract_params_from_text(text: str, product_type: str | None) -> dict[str, 
             params["материал"] = "черный металл"
 
     return params
+
+
+def _extract_ac_box_params_from_text(text: str) -> dict[str, Any]:
+    positions = _extract_ac_box_positions_from_text(text)
+    if len(positions) > 1:
+        return {"positions": positions}
+    return _extract_ac_box_single_params(text)
+
+
+def _extract_ac_box_single_params(text: str) -> dict[str, Any]:
+    params: dict[str, Any] = {}
+    width = _extract_dimension_by_labels(text, ("ширина", "шир."))
+    height = _extract_dimension_by_labels(text, ("высота", "выс."))
+    depth = _extract_dimension_by_labels(
+        text,
+        ("глубина", "вынос", "отступ", "расстояние от стены"),
+    )
+    color = _extract_color_from_text(text)
+    facade = _extract_dimension_by_labels(text, ("фасад", "толщина фасада"))
+    variant = _extract_ac_box_variant(text)
+    if width:
+        params["ширина"] = width
+    if height:
+        params["высота"] = height
+    if depth:
+        params["глубина"] = depth
+    if color:
+        params["цвет"] = color
+    if facade:
+        params["толщина_фасада"] = facade
+    if variant:
+        params["тип_короба"] = variant
+    return params
+
+
+def _extract_ac_box_positions_from_text(text: str) -> list[dict[str, Any]]:
+    matches = list(re.finditer(r"(?:короб|позиция)\s*(\d+)", text, re.IGNORECASE))
+    if not matches:
+        return []
+    common_variant = _extract_ac_box_variant(text)
+    common_facade = _extract_dimension_by_labels(text, ("фасад", "толщина фасада"))
+    positions: list[dict[str, Any]] = []
+    for index, match in enumerate(matches):
+        start = match.end()
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        segment = text[start:end]
+        params = _extract_ac_box_single_params(segment)
+        quantity = _extract_quantity(segment)
+        if quantity is not None:
+            params["quantity"] = str(quantity)
+        if common_variant and "тип_короба" not in params:
+            params["тип_короба"] = common_variant
+        if common_facade and "толщина_фасада" not in params:
+            params["толщина_фасада"] = common_facade
+        mapped = _ac_box_position_mapping_from_params(params)
+        if mapped is not None:
+            positions.append(mapped)
+    return positions
+
+
+def _ac_box_position_mapping_from_params(params: dict[str, Any]) -> dict[str, Any] | None:
+    required = ("ширина", "высота", "глубина", "цвет", "quantity")
+    if not all(params.get(key) for key in required):
+        return None
+    result: dict[str, Any] = {
+        "width": str(params["ширина"]),
+        "height": str(params["высота"]),
+        "depth": str(params["глубина"]),
+        "color": normalize_color(str(params["цвет"])) or str(params["цвет"]),
+        "quantity": str(params["quantity"]),
+        "variant": params.get("тип_короба") or "with_extension",
+    }
+    if params.get("толщина_фасада"):
+        result["facade_thickness"] = str(params["толщина_фасада"])
+    return result
+
+
+def _extract_dimension_by_labels(text: str, labels: tuple[str, ...]) -> str | None:
+    for label in labels:
+        pattern = rf"{re.escape(label)}\s*[:=]?\s*([0-9]{{2,5}}|[а-яё\s-]{{3,40}})"
+        match = re.search(pattern, text, re.IGNORECASE)
+        if not match:
+            continue
+        raw = match.group(1).strip(" .,;")
+        parsed = _parse_number_like(raw)
+        if parsed is not None:
+            return str(parsed)
+    return None
+
+
+def _extract_color_from_text(text: str) -> str | None:
+    labeled = re.search(r"цвет\s*[:=]?\s*([^.,;\n]+)", text, re.IGNORECASE)
+    if labeled:
+        raw = labeled.group(1).strip(" \"'")
+        raw = re.split(r"\s+\d+\s*(?:штук|шт)\b", raw, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+        return normalize_color(raw) or raw
+    for color_name in ("графит", "белый", "белых", "шоколад", "черный", "чёрный"):
+        if re.search(rf"\b{color_name}\b", text, re.IGNORECASE):
+            normalized = normalize_color(color_name.rstrip("х"))
+            return normalized or color_name
+    return None
+
+
+def _extract_ac_box_variant(text: str) -> str | None:
+    lowered = text.casefold()
+    if "без удлин" in lowered:
+        return "without_extension"
+    if "с удлин" in lowered:
+        return "with_extension"
+    return None
+
+
+def _parse_number_like(value: str) -> int | None:
+    digits = re.search(r"\d{1,5}", value)
+    if digits:
+        return int(digits.group(0))
+    words = value.casefold().replace("ё", "е")
+    units = {
+        "ноль": 0,
+        "один": 1,
+        "одна": 1,
+        "два": 2,
+        "две": 2,
+        "три": 3,
+        "четыре": 4,
+        "пять": 5,
+        "шесть": 6,
+        "семь": 7,
+        "восемь": 8,
+        "девять": 9,
+    }
+    teens = {
+        "десять": 10,
+        "одиннадцать": 11,
+        "двенадцать": 12,
+        "тринадцать": 13,
+        "четырнадцать": 14,
+        "пятнадцать": 15,
+        "шестнадцать": 16,
+        "семнадцать": 17,
+        "восемнадцать": 18,
+        "девятнадцать": 19,
+    }
+    tens = {
+        "двадцать": 20,
+        "тридцать": 30,
+        "сорок": 40,
+        "пятьдесят": 50,
+        "шестьдесят": 60,
+        "семьдесят": 70,
+        "восемьдесят": 80,
+        "девяносто": 90,
+    }
+    hundreds = {
+        "сто": 100,
+        "двести": 200,
+        "триста": 300,
+        "четыреста": 400,
+        "пятьсот": 500,
+        "шестьсот": 600,
+        "семьсот": 700,
+        "восемьсот": 800,
+        "девятьсот": 900,
+    }
+    total = 0
+    matched = False
+    for word in re.findall(r"[а-яё]+", words):
+        if word in hundreds:
+            total += hundreds[word]
+            matched = True
+        elif word in tens:
+            total += tens[word]
+            matched = True
+        elif word in teens:
+            total += teens[word]
+            matched = True
+        elif word in units:
+            total += units[word]
+            matched = True
+    return total if matched else None
 
 
 def _is_pre_result_complete(result: dict[str, Any]) -> bool:
@@ -487,6 +676,14 @@ def _resolve_product_type(source_text: str, current_product_type: Any) -> str | 
     normalized_text = _normalize_text(source_text)
     if isinstance(current_product_type, str) and current_product_type in PARAM_MAP:
         return current_product_type
+    if any(alias in normalized_text for alias in (
+        "короба под кондиционеры",
+        "короб под кондиционер",
+        "короб для кондиционера",
+        "короба кондиционеров",
+        "короба для кондиционеров",
+    )):
+        return PRODUCT_AC_BOXES
 
     normalized_current = _normalize_text(current_product_type) if isinstance(current_product_type, str) else ""
     matches: list[tuple[int, str]] = []
@@ -640,6 +837,15 @@ def _extract_quantity(source_text: str) -> int | None:
     )
     if with_units:
         return int(with_units.group(1))
+    words_quantity = re.search(
+        r"([а-яё\s-]{3,40})\s*(?:штук|шт|изделий|изделия|изделие|секций|единиц)",
+        source_text,
+        re.IGNORECASE,
+    )
+    if words_quantity:
+        parsed = _parse_number_like(words_quantity.group(1))
+        if parsed is not None:
+            return parsed
     return None
 
 
@@ -707,18 +913,25 @@ def _merge_missing_fields(result: dict[str, Any]) -> list[str]:
         missing.append("client_name")
     if not result.get("object_name") and "object_name" not in missing:
         missing.append("object_name")
-    if not result.get("quantity") and "quantity" not in missing:
+    params = result.get("params") or {}
+    has_ac_box_positions = (
+        product_type == PRODUCT_AC_BOXES
+        and isinstance(params.get("positions"), list)
+        and bool(params.get("positions"))
+    )
+
+    if not result.get("quantity") and not has_ac_box_positions and "quantity" not in missing:
         missing.append("quantity")
     if not result.get("delivery_date") and "delivery_date" not in missing:
         missing.append("delivery_date")
     if not result.get("delivery_city") and "delivery_city" not in missing:
         missing.append("delivery_city")
 
-    params = result.get("params") or {}
     if product_type in REQUIRED_PARAMS:
-        for name in REQUIRED_PARAMS[product_type]:
-            if not params.get(name) and name not in missing:
-                missing.append(name)
+        if not has_ac_box_positions:
+            for name in REQUIRED_PARAMS[product_type]:
+                if not params.get(name) and name not in missing:
+                    missing.append(name)
     return missing
 
 
