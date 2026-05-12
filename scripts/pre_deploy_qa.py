@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOC_FRESHNESS_FILES = (
     Path("docs/request-flow.md"),
     Path("work/completed/phase-1-mop/decisions.md"),
+    Path(".claude/skills/project-knowledge/references/patterns.md"),
 )
 STALE_DOC_MARKERS = (
     "Known follow-up:",

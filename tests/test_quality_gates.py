@@ -62,8 +62,10 @@ def test_pre_deploy_qa_stops_when_documentation_is_stale(monkeypatch, capsys):
 def test_documentation_freshness_allows_resolved_historical_blockers(tmp_path, monkeypatch):
     docs = tmp_path / "docs"
     decisions = tmp_path / "work" / "completed" / "phase-1-mop"
+    patterns = tmp_path / ".claude" / "skills" / "project-knowledge" / "references"
     docs.mkdir()
     decisions.mkdir(parents=True)
+    patterns.mkdir(parents=True)
     (docs / "request-flow.md").write_text(
         "2026-05-12 follow-up: fixed and documented\n",
         encoding="utf-8",
@@ -73,10 +75,30 @@ def test_documentation_freshness_allows_resolved_historical_blockers(tmp_path, m
         "Resolved by later entry: no longer blocked on Ollama\n",
         encoding="utf-8",
     )
+    (patterns / "patterns.md").write_text(
+        "Retry duplicate-prevention is covered by targeted regression tests.\n",
+        encoding="utf-8",
+    )
 
     monkeypatch.setattr(pre_deploy_qa, "ROOT", tmp_path)
 
     assert pre_deploy_qa.check_documentation_freshness() == []
+
+
+def test_documentation_freshness_checks_project_knowledge(tmp_path, monkeypatch):
+    patterns = tmp_path / ".claude" / "skills" / "project-knowledge" / "references"
+    patterns.mkdir(parents=True)
+    (patterns / "patterns.md").write_text(
+        "Retry duplicate-prevention still needs a targeted failure/retry test.\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(pre_deploy_qa, "ROOT", tmp_path)
+
+    assert pre_deploy_qa.check_documentation_freshness() == [
+        ".claude\\skills\\project-knowledge\\references\\patterns.md:1: "
+        "Retry duplicate-prevention still needs a targeted failure/retry test."
+    ]
 
 
 def test_local_model_quality_checks_expected_fields():
