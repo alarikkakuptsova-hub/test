@@ -159,7 +159,7 @@ flowchart TD
   - `Ограждения для застеклённых лоджий`
   - `Ограждения для незадымляемых переходов`
 - Verified scope: manager request intake, product routing, Excel calculator execution, КП generation, Google Sheets write, and YouGile card/file writes.
-- This confirms the external full-flow for these two balcony/smoke-passage variants. It does not by itself prove full retry idempotency; duplicate-prevention on retry still needs a dedicated failure/retry check.
+- This confirms the external full-flow for these two balcony/smoke-passage variants. Retry duplicate-prevention is covered by automated regression tests for partial external success: completed contact, Excel, Sheets, and YouGile card stages are reused, and only the failed PDF upload is retried.
 - 2026-05-12: real Telegram bot flow was verified by the user for `Короба кондиционеров`.
 - The 2026-05-12 verification covered the callback path after pressing `Отправить`, the drawing yes/no decision, and the long external write path. The fix was to answer Telegram callbacks before long-running work, preventing `query is too old` failures.
 - 2026-05-12 follow-up: free-form/multiline deterministic parser coverage was added for compact AC-box dimensions and single-length balcony/smoke-passage requests. When required product params are found, intake now confirms or asks missing fields without waiting for the 5-minute Ollama timeout.
