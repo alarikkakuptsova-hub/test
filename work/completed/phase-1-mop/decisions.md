@@ -400,7 +400,7 @@ Smoke **PASS**. Code is ready for live deployment. Live acceptance deferred to T
 
 ## Task 18: Post-deploy QA — partial result (2026-04-29)
 
-**Status:** In progress — blocked on Ollama
+**Status at the time:** In progress — waiting for Ollama update
 **Agent:** user + main agent
 
 ### What was verified (PASS)
@@ -417,7 +417,9 @@ Smoke **PASS**. Code is ready for live deployment. Live acceptance deferred to T
 - Morning digest delivery to group
 
 ### Blocker
-Ollama was installed but needs to be updated before LLM-dependent flows can be tested. Session froze at this step.
+At this point in the 2026-04-29 session, Ollama was installed but still needed an update before LLM-dependent flows could be tested, and the session stopped there.
+
+Resolved by later 2026-05-05 entries below: direct Ollama `generate` succeeded, Task 18 was no longer blocked on Ollama availability, and intake now has deterministic extraction plus a 30-second Ollama fallback guardrail.
 
 ### Next step
 1. Update Ollama (`ollama pull qwen2.5:7b` or newer version)
@@ -442,7 +444,7 @@ Documentation updated: `architecture.md`, `patterns.md`, `docs/request-flow.md` 
 
 Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-reviewer agent on every .py edit) + mandatory `/done` rule in `CLAUDE.md`.
 
-**Phase status:** `work/phase-1-mop/` remains open. Task 18 is still `in_progress` — blocked on Ollama. Code, tests, and docs are green. Live end-to-end QA (LLM → PDF → Sheets → YouGile) deferred until Ollama is updated and `ollama serve` is confirmed reachable.
+**Phase status at this point in history:** `work/phase-1-mop/` remained open. Task 18 was `in_progress` and live end-to-end QA was deferred until Ollama was updated and `ollama serve` was confirmed reachable. This blocker is resolved by the later live re-check and follow-up entries below.
 
 ## Task 18: Post-deploy QA - live re-check (2026-05-05)
 
@@ -506,8 +508,12 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 - The clean ASCII-marked set above should be treated as the canonical Task 18 verification artifact.
 
 ### Remaining
-- Full front-door Telegram intake verification is still not recorded as complete in this entry.
-- Digest delivery / deferred digest window still needs final PASS/FAIL documentation.
+- Full front-door Telegram intake verification is recorded in the follow-up Task 18 entry below.
+- Digest delivery / deferred digest window is covered by automated regressions:
+  - `tests/test_digest_handler.py::test_send_morning_digest_empty`
+  - `tests/test_digest_handler.py::test_send_morning_digest_splits_large_digest`
+  - `tests/test_digest_handler.py::test_send_evening_digest_reports_done_today`
+  - `tests/test_digest_handler.py::test_digest_command_sends_to_work_group`
 
 ## Task 18: Post-deploy QA - live Telegram and balcony follow-up (2026-05-05)
 
