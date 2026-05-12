@@ -165,6 +165,8 @@ Retries must reuse completed external operations:
 - Confirmed scope: order confirmation button, drawing decision, long Excel/Sheets/YouGile path, and manager-visible completion. The callback timeout bug was caused by answering Telegram callbacks after long external work; long callback handlers must call `callback.answer()` before Excel, Sheets, YouGile, or LLM-heavy work.
 - Free-form/multiline deterministic parser coverage now handles compact AC-box dimensions (`1000х700х600`) and single-length balcony/smoke-passage requests (`3800 мм`). When product-required params are found, intake confirms or asks missing fields without waiting for Ollama.
 - Ollama fallback timeout is configurable via `OLLAMA_TIMEOUT_SECONDS` and defaults to 300 seconds. On timeout/HTTP/JSON failure, intake returns the deterministic extraction result and continues to confirmation or missing-field questions when possible.
+- 2026-05-13 local Ollama check: `qwen2.5:7b` was loaded and answered a short JSON prompt in about 25 seconds, while full live quality prompts still timed out at 300 seconds on CPU. Do not reduce `OLLAMA_TIMEOUT_SECONDS` below the observed short-prompt latency without a new local model check.
+- The real multiline AC-box dry-run is protected by `tests/test_intake_logic.py::test_dry_run_freeform_multiline_ac_box_reaches_confirmation_without_ollama`; it must reach `confirm_order` without calling Ollama.
 - Vision-model selection for drawings/images is a separate decision gate; do not mix it with text-intake parser coverage.
 
 ### User Verification Methods

@@ -715,3 +715,19 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 **Verification:**
 - `python -m pytest tests/test_yougile.py tests/test_llm_mapping.py tests/test_excel_service.py tests/test_sheets_colors.py -q` -> 51 passed, 1 pytest cache warning only.
 - `python -m pytest tests -q` -> 118 passed, 1 pytest cache warning only.
+
+## Ollama Timeout And Real Multiline Dry-Run Check (2026-05-13)
+
+**Status:** Done
+**Commit:** `faf7788`, `95569bf`
+**Agent:** main agent
+
+**Summary:** Rechecked the local Ollama behavior before deciding whether to keep the shorter fallback timeout. `qwen2.5:7b` was installed and loaded in Ollama, and a short JSON prompt returned HTTP 200 in about 25 seconds. Full live quality prompts still timed out even with a temporary 300-second timeout on CPU, so the project keeps intake deterministic-first and uses Ollama only as fallback.
+
+**Decision:** Restored the default fallback timeout to 300 seconds, but made it configurable through `OLLAMA_TIMEOUT_SECONDS`. This keeps the original slow-model safety margin without letting supported request formats depend on the model path.
+
+**Additional fix:** The phone parser no longer crosses line boundaries, preventing a phone number from being joined with a compact AC-box dimension on the next line.
+
+**Verification:**
+- Real multiline AC-box dry-run is covered by `tests/test_intake_logic.py::test_dry_run_freeform_multiline_ac_box_reaches_confirmation_without_ollama`.
+- `python scripts/pre_deploy_qa.py` -> quality slice `47 passed`, full suite `254 passed`, pytest cache warning only.
