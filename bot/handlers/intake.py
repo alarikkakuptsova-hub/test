@@ -1296,6 +1296,7 @@ async def _offer_resume_if_needed(message: Message, state: FSMContext, pending_t
 
 @router.callback_query(IntakeForm.waiting_defaults_confirm, F.data == "defaults_keep")
 async def on_defaults_keep(callback: CallbackQuery, state: FSMContext) -> None:
+    await callback.answer("Принято")
     data = await state.get_data()
     params = dict(data.get("params", {}))
     product_config = _product_config_for_data(data)
@@ -1309,11 +1310,11 @@ async def on_defaults_keep(callback: CallbackQuery, state: FSMContext) -> None:
     )
     if callback.message:
         await _send_intake_response(callback.message, final)
-    await callback.answer("Принято")
 
 
 @router.callback_query(IntakeForm.waiting_resume_confirm, F.data == "resume_continue")
 async def on_resume_continue(callback: CallbackQuery, state: FSMContext) -> None:
+    await callback.answer("Продолжаю")
     data = await state.get_data()
     request_id = data.get("pending_resume_request_id")
     result = await resume_draft(
@@ -1324,18 +1325,17 @@ async def on_resume_continue(callback: CallbackQuery, state: FSMContext) -> None
     )
     if callback.message:
         await _send_intake_response(callback.message, result)
-    await callback.answer("Продолжаю")
 
 
 @router.callback_query(IntakeForm.waiting_resume_confirm, F.data == "resume_new")
 async def on_resume_new(callback: CallbackQuery, state: FSMContext) -> None:
+    await callback.answer("Начинаю новую")
     data = await state.get_data()
     pending_text = str(data.get("pending_intake_text") or "").strip()
     await state.clear()
     if not pending_text:
         if callback.message:
             await callback.message.answer("Отправьте новую заявку текстом или голосом.")
-        await callback.answer("Новая заявка")
         return
     result = await start_intake_flow(
         callback.from_user.id,
@@ -1345,11 +1345,11 @@ async def on_resume_new(callback: CallbackQuery, state: FSMContext) -> None:
     )
     if callback.message:
         await _send_intake_response(callback.message, result)
-    await callback.answer("Начинаю новую")
 
 
 @router.callback_query(IntakeForm.waiting_confirm, F.data == "confirm_send")
 async def on_confirm_send(callback: CallbackQuery, state: FSMContext) -> None:
+    await callback.answer("Запускаю расчёт")
     final = await _maybe_continue_after_collection(
         callback.from_user.id,
         state,
@@ -1357,7 +1357,6 @@ async def on_confirm_send(callback: CallbackQuery, state: FSMContext) -> None:
     )
     if callback.message:
         await _send_intake_response(callback.message, final)
-    await callback.answer("Запускаю расчёт")
 
 
 @router.callback_query(IntakeForm.waiting_confirm, F.data == "confirm_edit")
@@ -1441,6 +1440,7 @@ async def on_drawing_yes(callback: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(IntakeForm.waiting_drawing_decision, F.data == "drawing_no")
 async def on_drawing_no(callback: CallbackQuery, state: FSMContext) -> None:
+    await callback.answer("Продолжаю без чертежа")
     await state.update_data(drawing_confirmed=True, drawing_path=None, state_updated_at=time.time())
     final = await continue_after_params(
         callback.from_user.id,
@@ -1449,7 +1449,6 @@ async def on_drawing_no(callback: CallbackQuery, state: FSMContext) -> None:
     )
     if callback.message:
         await _send_intake_response(callback.message, final)
-    await callback.answer("Продолжаю без чертежа")
 
 
 @router.callback_query(IntakeForm.waiting_defaults_confirm, F.data == "defaults_noop")

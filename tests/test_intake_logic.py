@@ -382,6 +382,41 @@ async def test_confirm_send_asks_for_drawing_before_external_steps(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_confirm_send_answers_callback_before_long_steps(monkeypatch):
+    state = DummyState()
+    message = DummyMessage()
+    callback = DummyCallback('confirm_send', message=message, user_id=5)
+
+    async def fake_maybe_continue(user_id, current_state, notify=None):
+        assert callback.answers == [('Запускаю расчёт', {})]
+        return {'status': 'ask_drawing'}
+
+    monkeypatch.setattr(intake, '_maybe_continue_after_collection', fake_maybe_continue)
+
+    await intake.on_confirm_send(callback, state)
+
+    assert callback.answers == [('Запускаю расчёт', {})]
+    assert message.answers[-1][0] == 'Есть чертёж для этой заявки?'
+
+
+@pytest.mark.asyncio
+async def test_drawing_no_answers_callback_before_long_steps(monkeypatch):
+    state = DummyState()
+    message = DummyMessage()
+    callback = DummyCallback('drawing_no', message=message, user_id=5)
+
+    async def fake_continue(user_id, current_state, notify=None):
+        assert callback.answers == [('Продолжаю без чертежа', {})]
+        return {'status': 'completed', 'request_id': 1}
+
+    monkeypatch.setattr(intake, 'continue_after_params', fake_continue)
+
+    await intake.on_drawing_no(callback, state)
+
+    assert callback.answers == [('Продолжаю без чертежа', {})]
+
+
+@pytest.mark.asyncio
 async def test_ac_box_variant_button_fills_type_and_reaches_confirmation():
     state = DummyState()
     message = DummyMessage()
