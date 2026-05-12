@@ -14,6 +14,7 @@ def test_pre_deploy_qa_runs_llm_quality_before_full_suite(monkeypatch):
         return type("Completed", (), {"returncode": 0})()
 
     monkeypatch.setattr(pre_deploy_qa.subprocess, "run", fake_run)
+    monkeypatch.setattr(pre_deploy_qa, "check_documentation_freshness", lambda: [])
 
     result = pre_deploy_qa.main()
 
@@ -32,11 +33,50 @@ def test_pre_deploy_qa_stops_when_llm_quality_fails(monkeypatch):
         return type("Completed", (), {"returncode": 7})()
 
     monkeypatch.setattr(pre_deploy_qa.subprocess, "run", fake_run)
+    monkeypatch.setattr(pre_deploy_qa, "check_documentation_freshness", lambda: [])
 
     result = pre_deploy_qa.main()
 
     assert result == 7
     assert commands == [[pre_deploy_qa.sys.executable, "scripts/llm_quality.py"]]
+
+
+def test_pre_deploy_qa_stops_when_documentation_is_stale(monkeypatch, capsys):
+    monkeypatch.setattr(
+        pre_deploy_qa,
+        "check_documentation_freshness",
+        lambda: ["docs/request-flow.md:1: Known follow-up: stale"],
+    )
+    monkeypatch.setattr(
+        pre_deploy_qa.subprocess,
+        "run",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("subprocess should not run")),
+    )
+
+    result = pre_deploy_qa.main()
+
+    assert result == 9
+    assert "Stale documentation markers found" in capsys.readouterr().err
+
+
+def test_documentation_freshness_allows_resolved_historical_blockers(tmp_path, monkeypatch):
+    docs = tmp_path / "docs"
+    decisions = tmp_path / "work" / "completed" / "phase-1-mop"
+    docs.mkdir()
+    decisions.mkdir(parents=True)
+    (docs / "request-flow.md").write_text(
+        "2026-05-12 follow-up: fixed and documented\n",
+        encoding="utf-8",
+    )
+    (decisions / "decisions.md").write_text(
+        "Status at the time: waiting for Ollama update\n"
+        "Resolved by later entry: no longer blocked on Ollama\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(pre_deploy_qa, "ROOT", tmp_path)
+
+    assert pre_deploy_qa.check_documentation_freshness() == []
 
 
 def test_local_model_quality_checks_expected_fields():

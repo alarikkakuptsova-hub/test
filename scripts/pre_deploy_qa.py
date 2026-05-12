@@ -6,9 +6,50 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+DOC_FRESHNESS_FILES = (
+    Path("docs/request-flow.md"),
+    Path("work/completed/phase-1-mop/decisions.md"),
+)
+STALE_DOC_MARKERS = (
+    "Known follow-up:",
+    "still needs",
+    "needs final",
+    "blocked on Ollama",
+    "Session froze",
+)
+RESOLVED_DOC_MARKERS = (
+    "resolved",
+    "no longer blocked",
+    "at the time",
+    "status at the time",
+    "phase status at this point in history",
+)
+
+
+def check_documentation_freshness() -> list[str]:
+    findings: list[str] = []
+    for relative_path in DOC_FRESHNESS_FILES:
+        path = ROOT / relative_path
+        if not path.exists():
+            continue
+        for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            normalized = line.casefold()
+            if not any(marker.casefold() in normalized for marker in STALE_DOC_MARKERS):
+                continue
+            if any(marker in normalized for marker in RESOLVED_DOC_MARKERS):
+                continue
+            findings.append(f"{relative_path}:{line_number}: {line.strip()}")
+    return findings
 
 
 def main() -> int:
+    stale_docs = check_documentation_freshness()
+    if stale_docs:
+        print("Stale documentation markers found:", file=sys.stderr)
+        for finding in stale_docs:
+            print(f"- {finding}", file=sys.stderr)
+        return 9
+
     gates = (
         [sys.executable, "scripts/llm_quality.py"],
         [sys.executable, "-m", "pytest", "tests"],
