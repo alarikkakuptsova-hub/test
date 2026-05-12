@@ -24,7 +24,7 @@ from bot.products.registry import (
 )
 
 OLLAMA_MODEL = config.OLLAMA_MODEL
-OLLAMA_TIMEOUT = 30
+OLLAMA_TIMEOUT = config.OLLAMA_TIMEOUT_SECONDS
 FALLBACK_RESULT = {
     "product_type": None,
     "params": {},
@@ -877,11 +877,11 @@ def _normalize_phone(value: Any) -> str | None:
 
 
 def _extract_phone(source_text: str) -> str | None:
-    labeled = re.search(r"(?:телефон|phone)\s*:\s*(\+?\d[\d\-\s\(\)]{8,}\d)", source_text, re.IGNORECASE)
+    labeled = re.search(r"(?:телефон|phone)\s*:\s*(\+?\d[\d\- \t\(\)]{8,}\d)", source_text, re.IGNORECASE)
     if labeled:
         return re.sub(r"[^\d+]", "", labeled.group(1))
 
-    match = re.search(r"(\+?\d[\d\-\s\(\)]{8,}\d)", source_text)
+    match = re.search(r"(\+?\d[\d\- \t\(\)]{8,}\d)", source_text)
     if not match:
         return None
     return re.sub(r"[^\d+]", "", match.group(1))

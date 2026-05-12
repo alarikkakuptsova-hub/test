@@ -89,6 +89,12 @@ def test_extract_phone_prefers_labeled_phone_over_numeric_markers():
     assert llm._extract_phone(text) == "+79991234567"
 
 
+def test_extract_phone_does_not_cross_line_boundaries():
+    text = "+7 999 123-45-67\n1000х700х600"
+
+    assert llm._extract_phone(text) == "+79991234567"
+
+
 def test_extract_quantity_accepts_product_units():
     assert llm._extract_quantity("Нужно 10 изделий, длина 4500") == 10
 
@@ -356,6 +362,7 @@ async def test_extract_params_skips_ollama_for_freeform_multiline_ac_box(monkeyp
         "тип_короба": "without_extension",
     }
     assert result["client_name"] == "ООО Монтаж"
+    assert result["client_phone"] == "+79991234567"
     assert result["object_name"] == "ЖК Восток"
     assert result["quantity"] == 2
     assert result["delivery_date"] == "20.05.2026"

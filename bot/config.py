@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     YOUGILE_API_KEY: str
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     OLLAMA_MODEL: str = "qwen2.5:7b"
+    OLLAMA_TIMEOUT_SECONDS: int = 300
     WHISPER_MODEL: str = "small"
     DIGEST_TIME: str = "09:00"
     CALCULATORS_DIR: str

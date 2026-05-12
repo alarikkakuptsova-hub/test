@@ -164,7 +164,7 @@ Retries must reuse completed external operations:
 - 2026-05-12: user verified the real Telegram flow for `Короба кондиционеров` after `b9aca79 Fix intake callback timeout handling`.
 - Confirmed scope: order confirmation button, drawing decision, long Excel/Sheets/YouGile path, and manager-visible completion. The callback timeout bug was caused by answering Telegram callbacks after long external work; long callback handlers must call `callback.answer()` before Excel, Sheets, YouGile, or LLM-heavy work.
 - Free-form/multiline deterministic parser coverage now handles compact AC-box dimensions (`1000х700х600`) and single-length balcony/smoke-passage requests (`3800 мм`). When product-required params are found, intake confirms or asks missing fields without waiting for Ollama.
-- Ollama fallback is capped at 30 seconds. On timeout/HTTP/JSON failure, intake returns the deterministic extraction result and continues to confirmation or missing-field questions when possible.
+- Ollama fallback timeout is configurable via `OLLAMA_TIMEOUT_SECONDS` and defaults to 300 seconds. On timeout/HTTP/JSON failure, intake returns the deterministic extraction result and continues to confirmation or missing-field questions when possible.
 - Vision-model selection for drawings/images is a separate decision gate; do not mix it with text-intake parser coverage.
 
 ### User Verification Methods
