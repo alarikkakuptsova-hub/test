@@ -159,11 +159,13 @@ Retries must reuse completed external operations:
 
 - 2026-05-08: user verified real Telegram bot flow for `Ограждения для застеклённых лоджий` and `Ограждения для незадымляемых переходов`.
 - Confirmed scope: intake, routing, Excel calculation, КП generation, Google Sheets write, and YouGile card/file writes.
-- Do not treat this as full idempotency proof. Retry duplicate-prevention still requires a targeted failure/retry test for Sheets and YouGile.
-- Targeted retry coverage lives in `tests/test_intake_logic.py::test_retry_after_partial_external_success_reuses_completed_stages`: after Excel, Sheets, and YouGile card completed but PDF upload failed, retry skips completed stages and uploads only the missing PDF.
+- Retry duplicate-prevention is covered by targeted regression tests.
+- Primary targeted retry coverage lives in `tests/test_intake_logic.py::test_retry_after_partial_external_success_reuses_completed_stages`: after Excel, Sheets, and YouGile card completed but PDF upload failed, retry skips completed stages and uploads only the missing PDF.
 - 2026-05-12: user verified the real Telegram flow for `Короба кондиционеров` after `b9aca79 Fix intake callback timeout handling`.
 - Confirmed scope: order confirmation button, drawing decision, long Excel/Sheets/YouGile path, and manager-visible completion. The callback timeout bug was caused by answering Telegram callbacks after long external work; long callback handlers must call `callback.answer()` before Excel, Sheets, YouGile, or LLM-heavy work.
-- A previous free-form/multiline request timed out in Ollama because deterministic extraction did not capture enough fields and fell back to the text LLM. Treat this as a deterministic parser coverage bug/regression case, not as evidence that the current text model must be replaced. Vision-model selection for drawings/images is a separate decision gate.
+- Free-form/multiline deterministic parser coverage now handles compact AC-box dimensions (`1000х700х600`) and single-length balcony/smoke-passage requests (`3800 мм`). When product-required params are found, intake confirms or asks missing fields without waiting for Ollama.
+- Ollama fallback is capped at 30 seconds. On timeout/HTTP/JSON failure, intake returns the deterministic extraction result and continues to confirmation or missing-field questions when possible.
+- Vision-model selection for drawings/images is a separate decision gate; do not mix it with text-intake parser coverage.
 
 ### User Verification Methods
 
