@@ -1154,6 +1154,47 @@ async def test_dry_run_start_keeps_confirmation_buttons(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_dry_run_freeform_multiline_ac_box_reaches_confirmation_without_ollama(monkeypatch):
+    state = DummyState()
+    text = '\n'.join(
+        [
+            'Короба кондиционеров',
+            'ЖК Восток',
+            'ООО Монтаж',
+            '+7 999 123-45-67',
+            '1000х700х600',
+            'цвет графит',
+            '2 шт',
+            'без удлинителя',
+            '20.05.2026',
+            'г. Владивосток',
+        ]
+    )
+    monkeypatch.setattr(
+        intake.llm,
+        '_call_ollama',
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('Ollama should not be called')),
+    )
+
+    result = await intake.start_intake_flow(5, text, state, dry_run=True)
+    data = await state.get_data()
+
+    assert result['status'] == 'confirm_order'
+    assert state.state == IntakeForm.waiting_confirm
+    assert data['dry_run'] is True
+    assert data['product_type'] == intake.llm.PRODUCT_AC_BOXES
+    assert data['params'] == {
+        'ширина': '1000',
+        'высота': '700',
+        'глубина': '600',
+        'цвет': '7024',
+        'тип_короба': 'without_extension',
+    }
+    assert data['client_phone'] == '+79991234567'
+    assert data['missing'] == []
+
+
+@pytest.mark.asyncio
 async def test_dryrun_command_text_is_readable_for_admin_errors():
     state = DummyState()
     denied = DummyMessage(user_id=999, text='/dryrun test')
