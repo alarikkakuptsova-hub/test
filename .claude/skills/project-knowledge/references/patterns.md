@@ -161,6 +161,9 @@ Retries must reuse completed external operations:
 - Confirmed scope: intake, routing, Excel calculation, КП generation, Google Sheets write, and YouGile card/file writes.
 - Do not treat this as full idempotency proof. Retry duplicate-prevention still requires a targeted failure/retry test for Sheets and YouGile.
 - Targeted retry coverage lives in `tests/test_intake_logic.py::test_retry_after_partial_external_success_reuses_completed_stages`: after Excel, Sheets, and YouGile card completed but PDF upload failed, retry skips completed stages and uploads only the missing PDF.
+- 2026-05-12: user verified the real Telegram flow for `Короба кондиционеров` after `b9aca79 Fix intake callback timeout handling`.
+- Confirmed scope: order confirmation button, drawing decision, long Excel/Sheets/YouGile path, and manager-visible completion. The callback timeout bug was caused by answering Telegram callbacks after long external work; long callback handlers must call `callback.answer()` before Excel, Sheets, YouGile, or LLM-heavy work.
+- A previous free-form/multiline request timed out in Ollama because deterministic extraction did not capture enough fields and fell back to the text LLM. Treat this as a deterministic parser coverage bug/regression case, not as evidence that the current text model must be replaced. Vision-model selection for drawings/images is a separate decision gate.
 
 ### User Verification Methods
 
