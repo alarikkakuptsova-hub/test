@@ -1046,7 +1046,7 @@ def _extract_delivery_city(source_text: str) -> str | None:
         return _normalize_delivery_city(value)
 
     inline_city = re.search(
-        r"(?:^|[.;\n])\s*(?:город(?:\s+поставки)?|г\.)\s+([A-Za-zА-Яа-яЁё\- ]+)",
+        r"(?:^|[.,;\n])\s*(?:город(?:\s+поставки)?|г\.)\s+([A-Za-zА-Яа-яЁё\- ]+)",
         source_text,
         re.IGNORECASE,
     )
@@ -1066,6 +1066,7 @@ KNOWN_DELIVERY_CITIES = {
     "артем": "Артём",
     "артём": "Артём",
     "владивосток": "Владивосток",
+    "москва": "Москва",
     "хабаровск": "Хабаровск",
     "иркутск": "Иркутск",
 }

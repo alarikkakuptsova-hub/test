@@ -124,6 +124,11 @@ def test_extract_delivery_city_without_colon():
     assert llm._extract_delivery_city("Город поставки Иркутск") == "Иркутск"
 
 
+def test_extract_delivery_city_after_comma():
+    text = "длина 1800, высота 1030, дата поставки 10.06.2026, город Москва."
+    assert llm._extract_delivery_city(text) == "Москва"
+
+
 def test_deterministic_extract_returns_extracted_fields_with_sources():
     fields = llm.deterministic_extract(
         "Тип продукта: Балконы / ограждения. Клиент: ООО Тест. "

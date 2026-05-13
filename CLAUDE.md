@@ -14,6 +14,13 @@
 
 ---
 
+## Backlog
+
+Improvements, UX issues, and non-critical bugs discovered during live testing go into `work/backlog.md`.
+Review the backlog at the start of each new phase and decide what to pull in.
+
+---
+
 ## Quality Gates
 
 **After every feature implementation, run `/done` — no exceptions.**
