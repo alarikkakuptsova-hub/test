@@ -43,11 +43,11 @@ FSM behavior belongs in `ProductConfig`:
    - be sent to the manager in Telegram
    - be attached to the YouGile card
 11. If a drawing exists, it must also be attached to the YouGile card.
-12. In the YouGile card `Описание` tab, generated documents must be referenced by readable file names only:
-   - `КП: <filename>`
-   - `Чертёж: <filename>`
-   - do not save raw URLs, hidden links, or clickable HTML links in the description
-   - do not save raw URLs, hidden links, or clickable HTML links in task chat messages either
+12. In the YouGile card `Описание` tab, generated documents must be referenced by readable clickable file names:
+   - `КП: <a href="uploaded_url"><filename></a>`
+   - `Чертёж: <a href="uploaded_url"><filename></a>`
+   - do not show raw `yougile.com/user-data/...` URLs as visible text in the description
+   - do not show raw `yougile.com/user-data/...` URLs as visible text in task chat messages either
 13. Before calculation, the bot must synchronize the local Excel calculator with YouGile:
    - prefer file date
    - if file date is unavailable, use task update date

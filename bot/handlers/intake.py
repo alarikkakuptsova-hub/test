@@ -53,6 +53,9 @@ PARAM_QUESTION: dict[str, str] = {
     "delivery_date": "Укажите желаемую дату поставки на объект в формате ДД.ММ.ГГГГ.",
     "delivery_city": "Укажите город поставки.",
     "длина": "Укажите длину ограждения в мм.",
+    "толщина_фасада": "Укажите толщину фасада в мм (утеплитель + вент зазор).",
+    "толщина_кассеты": "Толщина кассеты: оставить металл 0,8 мм или указать другую толщину?",
+    "размеры_короба": "Подтвердите порядок размеров ширина × высота × глубина или напишите размеры с подписями: ширина, высота, глубина.",
 }
 
 BALCONY_DEFAULT_HEIGHT = "1250"
@@ -103,10 +106,12 @@ def _field_label(param_name: str) -> str:
         {
             "ширина": "Ширина",
             "высота": "Высота",
-            "глубина": "Глубина",
-            "цвет": "Цвет",
-            "тип_короба": "Тип короба",
-            "толщина_фасада": "Толщина фасада",
+        "глубина": "Глубина",
+        "цвет": "Цвет",
+        "тип_короба": "Тип короба",
+        "толщина_фасада": "Толщина фасада",
+        "толщина_кассеты": "Толщина кассеты",
+        "размеры_короба": "Размеры короба",
         }
     )
     return labels.get(param_name, param_name)
@@ -137,6 +142,14 @@ def _render_missing_prompt(missing: list[str]) -> str:
             example_parts.append("Количество: 5")
         elif item == "длина":
             example_parts.append("Длина: 2000")
+        elif item == "размеры_короба":
+            example_parts.append("Ширина: 570")
+            example_parts.append("Высота: 630")
+            example_parts.append("Глубина: 900")
+        elif item == "толщина_кассеты":
+            example_parts.append("Толщина кассеты: 0,8")
+        elif item == "толщина_фасада":
+            example_parts.append("Толщина фасада (утеплитель + вент зазор): 300")
 
     lines.append("")
     lines.append("Можете ответить одним сообщением или голосом, например:")
@@ -284,6 +297,14 @@ def _apply_contextual_missing_hints(
     return progress_made
 
 
+def _ac_box_dimensions_are_filled(params: dict[str, Any]) -> bool:
+    return all(params.get(name) for name in ("ширина", "высота", "глубина"))
+
+
+def _is_yes_answer(answer: str) -> bool:
+    return answer.strip().casefold() in {"да", "ок", "окей", "верно", "подтверждаю", "правильно"}
+
+
 def _looks_like_city_only_answer(answer: str, missing: list[str]) -> bool:
     if not answer or "delivery_city" not in missing:
         return False
@@ -399,6 +420,9 @@ def _editable_fields_for_data(data: dict[str, Any]) -> list[str]:
     for field_name in product_config.required_params:
         if field_name not in fields:
             fields.append(field_name)
+    for field_name in product_config.defaults_confirmation_fields:
+        if field_name not in fields:
+            fields.append(field_name)
     for field_name in params:
         if field_name not in fields and field_name != "positions":
             fields.append(field_name)
@@ -424,7 +448,20 @@ def _render_edit_menu(data: dict[str, Any]) -> str:
 def _editable_field_value(data: dict[str, Any], field_name: str) -> Any:
     if field_name in ("object_name", "client_name", "client_phone", "quantity", "delivery_date", "delivery_city"):
         return data.get(field_name) or "не указано"
-    return (data.get("params") or {}).get(field_name) or "не указано"
+    params = data.get("params") or {}
+    product_config = _product_config_for_data(data)
+    value = params.get(field_name)
+    if value in (None, "") and field_name in product_config.defaults:
+        value = product_config.defaults[field_name]
+    if field_name == "тип_короба" and value:
+        return intake_rules.variant_label(str(value))
+    if field_name == "толщина_кассеты" and value:
+        return f"металл {value} мм"
+    if field_name == "цвет" and value:
+        return f"RAL {value}"
+    if field_name == "высота_общая" and value:
+        return f"{value} мм"
+    return value or "не указано"
 
 
 def _make_notify(message: Message | None):
@@ -502,7 +539,12 @@ def _render_order_summary(data: dict[str, Any]) -> str:
         lines.append("")
         lines.append("Параметры:")
         for key, value in params.items():
-            lines.append(f"- {_field_label(key)}: {value}")
+            display_value = value
+            if key == "высота_общая" and value:
+                display_value = f"{value} мм"
+            elif key == "цвет" and value:
+                display_value = f"RAL {value}"
+            lines.append(f"- {_field_label(key)}: {display_value}")
 
     return "\n".join(lines)
 
@@ -961,6 +1003,9 @@ async def answer_missing_param(state: FSMContext, answer: str) -> dict[str, Any]
         if extracted_params:
             params.update(extracted_params)
             progress_made = True
+        if "размеры_короба" in missing and _is_yes_answer(answer) and params.get("_dimensions_order_unconfirmed"):
+            params.pop("_dimensions_order_unconfirmed", None)
+            progress_made = True
 
         if _apply_contextual_missing_hints(answer, missing, data, params):
             progress_made = True
@@ -969,6 +1014,9 @@ async def answer_missing_param(state: FSMContext, answer: str) -> dict[str, Any]
         for item in missing:
             if item in ("object_name", "client_name", "client_phone", "quantity", "delivery_date", "delivery_city"):
                 if not data.get(item):
+                    unresolved.append(item)
+            elif item == "размеры_короба":
+                if params.get("_dimensions_order_unconfirmed") or not _ac_box_dimensions_are_filled(params):
                     unresolved.append(item)
             elif not params.get(item):
                 unresolved.append(item)
@@ -1018,6 +1066,16 @@ async def answer_missing_param(state: FSMContext, answer: str) -> dict[str, Any]
         extra["delivery_date"] = delivery_date
     elif param_name == "delivery_city":
         extra["delivery_city"] = llm._extract_delivery_city(answer) or answer
+    elif param_name == "размеры_короба":
+        extracted_params = llm._extract_params_from_text(answer, data.get("product_type")) or {}
+        if extracted_params:
+            params.update(extracted_params)
+        if _is_yes_answer(answer) or _ac_box_dimensions_are_filled(params):
+            params.pop("_dimensions_order_unconfirmed", None)
+        if params.get("_dimensions_order_unconfirmed") or not _ac_box_dimensions_are_filled(params):
+            missing.insert(0, param_name)
+    elif param_name == "толщина_кассеты":
+        params = intake_rules.set_ac_box_cassette_thickness(params, answer)
     else:
         params[param_name] = answer
 
@@ -1055,6 +1113,18 @@ async def apply_edit_value(state: FSMContext, answer: str) -> dict[str, Any]:
         extra["delivery_date"] = delivery_date
     elif field_name == "delivery_city":
         extra["delivery_city"] = llm._extract_delivery_city(answer) or answer.strip()
+    elif field_name == "высота_общая":
+        digits = "".join(ch for ch in answer if ch.isdigit())
+        if not digits:
+            return {"status": "invalid_number", "param_name": field_name}
+        params[field_name] = digits
+        extra["params"] = params
+    elif field_name == "цвет":
+        params[field_name] = llm.normalize_color(answer) or _normalize_color_value(answer)
+        extra["params"] = params
+    elif field_name == "толщина_кассеты":
+        params = intake_rules.set_ac_box_cassette_thickness(params, answer)
+        extra["params"] = params
     else:
         extracted_params = llm._extract_params_from_text(answer, data.get("product_type")) or {}
         params[field_name] = extracted_params.get(field_name) or answer.strip()
@@ -1342,6 +1412,9 @@ async def _handle_waiting_param_input(message: Message, state: FSMContext, text:
     if result["status"] == "invalid_date":
         await message.answer("Неверный формат даты. Используйте ДД.ММ.ГГГГ.")
         return
+    if result["status"] == "invalid_number":
+        await message.answer("Укажите значение числом.")
+        return
     if result["status"] == "need_params" and result.get("missing"):
         text = _render_missing_prompt(result["missing"])
         if result.get("notice"):
@@ -1404,7 +1477,7 @@ async def on_defaults_keep(callback: CallbackQuery, state: FSMContext) -> None:
     for field_name in product_config.defaults_confirmation_fields:
         params.setdefault(field_name, product_config.defaults[field_name])
     await state.update_data(params=params, defaults_confirmed=True, state_updated_at=time.time())
-    final = await continue_after_params(
+    final = await _maybe_continue_after_collection(
         callback.from_user.id,
         state,
         notify=_make_notify(callback.message),
@@ -1576,6 +1649,19 @@ async def on_edit_ac_box_variant(callback: CallbackQuery, state: FSMContext) -> 
     await callback.answer("Принято")
 
 
+@router.callback_query(IntakeForm.waiting_edit_value, F.data.startswith("edit_ac_box_cassette_thickness_"))
+async def on_edit_ac_box_cassette_thickness(callback: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    params = dict(data.get("params", {}))
+    value = intake_rules.option_value_from_callback(str(callback.data or "")) or "0.8"
+    params = intake_rules.set_ac_box_cassette_thickness(params, value)
+    await state.update_data(params=params, edit_field=None, state_updated_at=time.time())
+    if callback.message:
+        confirmation = await _request_order_confirmation(state)
+        await _send_intake_response(callback.message, confirmation)
+    await callback.answer("Принято")
+
+
 @router.callback_query(IntakeForm.waiting_confirm, F.data == "edit_back")
 async def on_edit_back(callback: CallbackQuery, state: FSMContext) -> None:
     confirmation = await _request_order_confirmation(state)
@@ -1600,6 +1686,19 @@ async def on_ac_box_variant(callback: CallbackQuery, state: FSMContext) -> None:
     params = dict(data.get("params", {}))
     variant = intake_rules.option_value_from_callback(str(callback.data or "")) or "with_extension"
     params = intake_rules.set_ac_box_variant(params, variant)
+    await state.update_data(params=params, state_updated_at=time.time())
+    if callback.message:
+        confirmation = await _request_order_confirmation(state)
+        await _send_intake_response(callback.message, confirmation)
+    await callback.answer("Принято")
+
+
+@router.callback_query(IntakeForm.waiting_params, F.data.startswith("ac_box_cassette_thickness_"))
+async def on_ac_box_cassette_thickness(callback: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    params = dict(data.get("params", {}))
+    value = intake_rules.option_value_from_callback(str(callback.data or "")) or "0.8"
+    params = intake_rules.set_ac_box_cassette_thickness(params, value)
     await state.update_data(params=params, state_updated_at=time.time())
     if callback.message:
         confirmation = await _request_order_confirmation(state)
@@ -1668,9 +1767,6 @@ async def on_default_height(message: Message, state: FSMContext) -> None:
     if not digits:
         await message.answer("Укажите высоту числом в мм.")
         return
-    if int(digits) < 1200:
-        await message.answer("Высота не может быть меньше 1200 мм по ГОСТ. Укажите 1200 мм или больше.")
-        return
 
     data = await state.get_data()
     params = dict(data.get("params", {}))
@@ -1687,7 +1783,7 @@ async def on_default_height(message: Message, state: FSMContext) -> None:
             return
 
     await state.update_data(defaults_confirmed=True)
-    final = await continue_after_params(
+    final = await _maybe_continue_after_collection(
         message.from_user.id,
         state,
         notify=_make_notify(message),
@@ -1701,7 +1797,7 @@ async def on_default_color(message: Message, state: FSMContext) -> None:
     params = dict((await state.get_data()).get("params", {}))
     params["цвет"] = color_value
     await state.update_data(params=params, defaults_confirmed=True, state_updated_at=time.time())
-    final = await continue_after_params(
+    final = await _maybe_continue_after_collection(
         message.from_user.id,
         state,
         notify=_make_notify(message),

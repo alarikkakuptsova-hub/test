@@ -22,10 +22,10 @@ These rules apply to every product, not only `ac_boxes`.
 6. Multi-page PDFs require selecting the product-relevant page/image.
 7. The selected drawing image is inserted into Excel named range `МЕСТО_ЧЕРТЕЖА`.
 8. If automatic selection is unavailable or uncertain, the manager chooses from previews.
-9. YouGile request data and document references belong in card Description, not card chat.
+9. YouGile request data and document references belong in card Description and chat as clickable filenames, not visible raw URLs.
 10. Description includes:
-   - `КП: <filename>`
-   - `Чертёж: <filename>, страница <N>`
+   - `КП: <a href="uploaded_url"><filename></a>`
+   - `Чертёж: <a href="uploaded_url"><filename></a>, страница <N>`
    - or `Чертёж: не приложен`
 
 ## Identity And Aliases
@@ -94,6 +94,7 @@ These rules apply to every product, not only `ac_boxes`.
    - variant
    - sizes
    - facade thickness, only for `С удлинителем`
+   - cassette thickness, default metal `0,8 мм`
    - colors
    - quantity
    - city
@@ -107,16 +108,22 @@ These rules apply to every product, not only `ac_boxes`.
    - `Короба!B1`
 2. Without extension:
    - facade thickness is always `0`
-   - box 1: height `C3`, depth `C4`, width `C5`, facade `C6=0`, color `C11`, quantity `C14`, unit price `C13`, total `C15`
-   - box 2: height `C35`, depth `C36`, width `C37`, facade `C38=0`, color `C43`, quantity `C46`, unit price `C45`, total `C47`
-   - box 3: height `C67`, depth `C68`, width `C69`, facade `C70=0`, color `C75`, quantity `C78`, unit price `C77`, total `C79`
+   - cassette thickness defaults to metal `0,8 мм`, but the manager can change it
+   - box 1: height `C3`, depth `C4`, width `C5`, facade `C6=0`, cassette `C8`, color `C11`, quantity `C14`, unit price `C13`, total `C15`
+   - box 2: height `C35`, depth `C36`, width `C37`, facade `C38=0`, cassette `C40`, color `C43`, quantity `C46`, unit price `C45`, total `C47`
+   - box 3: height `C67`, depth `C68`, width `C69`, facade `C70=0`, cassette `C72`, color `C75`, quantity `C78`, unit price `C77`, total `C79`
 3. With extension:
-   - ask for facade thickness from concrete to cladding
+   - ask for facade thickness as `утеплитель + вент зазор`
    - assume the same thickness for all boxes by default
    - allow different thickness per box when needed
-   - box 1: height `C3`, depth `C4`, width `C5`, facade `C6`, color `C11`, quantity `C14`, unit price `C13`, total `C15`
-   - box 2: height `C36`, depth `C37`, width `C38`, facade `C39`, color `C44`, quantity `C47`, unit price `C46`, total `C48`
-   - box 3: height `C69`, depth `C70`, width `C71`, facade `C72`, color `C77`, quantity `C80`, unit price `C79`, total `C81`
+   - cassette thickness defaults to metal `0,8 мм`, but the manager can change it
+   - box 1: height `C3`, depth `C4`, width `C5`, facade `C6`, cassette `C8`, color `C11`, quantity `C14`, unit price `C13`, total `C15`
+   - box 2: height `C36`, depth `C37`, width `C38`, facade `C39`, cassette `C41`, color `C44`, quantity `C47`, unit price `C46`, total `C48`
+   - box 3: height `C69`, depth `C70`, width `C71`, facade `C72`, cassette `C74`, color `C77`, quantity `C80`, unit price `C79`, total `C81`
+
+## Dimension Clarification
+
+Compact unlabeled triples such as `570*630*900` must not go straight to calculation. Store the parsed values as a draft, but ask the manager to confirm that the order is `ширина × высота × глубина` or send labeled sizes.
 
 ## External Systems
 

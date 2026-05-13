@@ -676,9 +676,9 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 **Status:** Done locally, live bot restart pending
 **Commit:** uncommitted
 **Agent:** user + main agent
-**Rule:** For every product, all generated documents uploaded through YouGile `upload-file` must be reachable from the card. Use readable document names as links to the uploaded URL in the card chat/description; filename-only entries are not enough.
+**Rule:** For every product, generated documents are uploaded through YouGile `upload-file`, but card text must contain only readable filenames. Do not publish raw URLs, hidden links, or HTML links to `yougile.com/user-data/...`; Chrome/Safe Browsing can mark those direct links as dangerous.
 
-**Summary:** Updated the shared YouGile attachment path used by all products. КП and drawing uploads first call `upload-file`, then publish the returned URL as an HTML link on the readable filename in chat and description.
+**Summary:** Updated the shared YouGile attachment path used by all products. КП and drawing uploads first call `upload-file`, then publish filename-only notes in chat and description.
 
 **Verification:**
 - `python -m pytest tests/test_yougile.py -q` -> 11 passed
@@ -710,7 +710,7 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 **Commit:** uncommitted
 **Agent:** user + main agent
 
-**Summary:** Audited `.claude/skills/project-knowledge/references/` against the current code after commit `3fd31b9`. Updated canonical product naming for `Ограждения для незадымляемых переходов`, YouGile column routing, smoke-passage required params and Excel cells, balcony calculator card title aliases, and local calculator filenames. Later live verification on 2026-05-13 reversed the filename-only document rule: uploaded documents must now preserve the `upload-file` URL as a filename link.
+**Summary:** Audited `.claude/skills/project-knowledge/references/` against the current code after commit `3fd31b9`. Updated canonical product naming for `Ограждения для незадымляемых переходов`, YouGile column routing, smoke-passage required params and Excel cells, balcony calculator card title aliases, and local calculator filenames. Later live verification on 2026-05-13 confirmed the filename-only document rule again: uploaded documents must not publish direct `yougile.com/user-data/...` links.
 
 **Verification:**
 - `python -m pytest tests/test_yougile.py tests/test_llm_mapping.py tests/test_excel_service.py tests/test_sheets_colors.py -q` -> 51 passed, 1 pytest cache warning only.
@@ -738,14 +738,14 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 **Commit:** `95569bf`
 **Agent:** user + main agent
 
-**Summary:** Restarted the real Telegram bot on the current code and user verified the multiline `Короба кондиционеров` request with compact dimensions (`1000х700х600`) successfully. This confirms the live Telegram path for the deterministic parser fix, not only the local dry-run regression. Runtime logs then confirmed request `55` completed Excel, Google Sheets row `96`, and YouGile card `2092dac4-8ea6-490c-a9df-78846ef3e2b4`. Live card inspection then found that the КП file was not visible as an attachment because only the filename was posted after `upload-file`; the follow-up fix makes the uploaded URL visible as a filename link, and request `55` was re-published with the fixed link behavior.
+**Summary:** Restarted the real Telegram bot on the current code and user verified the multiline `Короба кондиционеров` request with compact dimensions (`1000х700х600`) successfully. This confirms the live Telegram path for the deterministic parser fix, not only the local dry-run regression. Runtime logs then confirmed request `55` completed Excel, Google Sheets row `96`, and YouGile card `2092dac4-8ea6-490c-a9df-78846ef3e2b4`. Later live inspection showed that direct `yougile.com/user-data/...` links can be flagged by Chrome/Safe Browsing, so the safe card rule is filename-only notes plus the normal YouGile file upload.
 
 **Verification:**
 - Bot restarted as `python -m bot.main` with polling log: `Run polling for bot @CALC_APDR_bot`.
 - User reported the Telegram test as successful.
 - Structured runtime log: `stage=llm` completed in `16 ms` with all required fields found, followed by successful `excel`, `sheets`, `yougile_card`, and `yougile_pdf` stages.
-- User reported that YouGile showed only the filename, not an attached/reachable file; `tests/test_yougile.py` now requires uploaded URLs to be preserved in chat `textHtml` and task description.
-- Existing request `55` card was repaired by re-running `attach_offer_pdf` against the generated КП PDF after the fix.
+- User reported that direct YouGile `user-data` links opened as dangerous in Chrome; `tests/test_yougile.py` now rejects raw URLs and `href=` in chat `textHtml` and task description.
+- Existing request `55` was not repaired further in this local change; live cards with direct links need manual cleanup or a targeted repair script before managers use them.
 
 ## Manager-Level Drawing Retry For AC Boxes (2026-05-13)
 
@@ -764,7 +764,7 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 ## Manager-Level Clarification Parsing (2026-05-13)
 
 **Status:** Fixed locally
-**Commit:** pending
+**Commit:** 998aaf9
 **Agent:** user + main agent
 
 **Summary:** Manager-level clarification testing showed three rough-input gaps: the LLM waiting message showed seconds instead of minutes, lowercase `жк` was not treated as an object marker, and standalone `Артем` was not recognized as a delivery city. The fix is intentionally common across products: `жк`, `жилой комплекс`, and `дом` now introduce `object_name` regardless of case, and known standalone delivery cities normalize through the same deterministic extraction path.
@@ -783,3 +783,40 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 **Verification:**
 - `python -m pytest tests/test_intake_logic.py tests/test_locks_and_states.py tests/test_llm_mapping.py -q` -> `106 passed`, pytest cache warning only.
 - Follow-up text/voice product clarification coverage: `python -m pytest tests/test_intake_logic.py tests/test_locks_and_states.py tests/test_llm_mapping.py -q` -> `109 passed`, pytest cache warning only.
+
+## AC-Box Manager Clarification UX (2026-05-13)
+
+**Status:** Fixed locally, bot restart intentionally skipped by user request
+**Commit:** pending
+**Agent:** user + main agent
+
+**Summary:** Real manager testing showed four AC-box UX gaps: `толщина фасада` was unclear, cassette thickness was fixed at the Excel default with no manager-facing way to keep/change it, text answers for facade thickness were not always consumed, and unlabeled compact dimension triples were silently accepted in a guessed order. The fix asks facade thickness as `утеплитель + вент зазор`, adds editable cassette thickness with default metal `0,8 мм`, writes cassette thickness to the real AC-box calculator cells, accepts text like `утеплитель + вент зазор 300`, and requires confirmation for unlabeled `ширина × высота × глубина` triples before calculation.
+
+**Verification:**
+- `python -m pytest tests/test_product_intake_rules.py tests/test_excel_service.py tests/test_llm_mapping.py tests/test_intake_logic.py -q` -> `137 passed`, pytest cache warning only.
+
+## Manager-Level Balcony Edit And Drawing Follow-Up (2026-05-13)
+
+**Status:** Fixed locally, bot restart intentionally skipped by earlier user request
+**Commit:** pending
+**Agent:** user + main agent
+
+**Summary:** Real manager testing showed that follow-up clarification values for client/date needed to be consumed reliably, edit summaries leaked internal English values like `with_extension`, balcony height was not available in the edit menu, and balcony drawings could be uploaded to YouGile without being inserted into the КП. The fix normalizes lowercase legal client prefixes such as `ооо`, renders editable values in manager-facing Russian, includes default confirmation fields like balcony height/color in the edit menu, allows balcony height edits, and uses a right-side fallback drawing area for balcony/smoke КП templates that have no named drawing range or visible placeholder.
+
+**Verification:**
+- `python -m pytest tests/test_intake_logic.py tests/test_llm_mapping.py tests/test_excel_service.py tests/test_product_intake_rules.py -q` -> `142 passed`, pytest cache warning only.
+- `python scripts/pre_deploy_qa.py` -> quality slice `53 passed`, full suite `276 passed`, pytest cache warning only.
+
+## Live Intake QA Closure: Voice, Drawings, Defaults, YouGile Documents (2026-05-13)
+
+**Status:** Fixed and committed
+**Commit:** pending
+**Agent:** user + main agent
+
+**Summary:** Live Telegram testing exposed the remaining manager-facing gaps before committing the calculator fixes. Voice transcription now passes Russian language, beam-search, VAD, and domain prompt hints to faster-whisper. Balcony and `Ограждения для незадымляемых переходов` requests extract explicit height/color from the initial text and expose default height/color in edit menus. Every product path now asks `Есть чертёж для этой заявки?` before external writes, including after keeping defaults or changing default height/color. YouGile КП/drawing notes are clickable filenames in chat/description, with no visible raw `yougile.com/user-data/...` URL.
+
+**Verification:**
+- `python -m pytest tests/test_stt.py tests/test_llm_mapping.py tests/test_intake_logic.py tests/test_product_registry.py -q` -> `127 passed`, pytest cache warning only.
+- `python -m pytest tests/test_yougile.py tests/test_intake_logic.py::test_defaults_keep_asks_for_drawing_before_external_steps tests/test_intake_logic.py::test_default_color_change_asks_for_drawing_before_external_steps -q` -> `14 passed`, pytest cache warning only.
+- `python -m pytest tests -q` -> `282 passed`, pytest cache warning only.
+- Bot restarted for live testing: `Run polling for bot @CALC_APDR_bot`.

@@ -18,6 +18,7 @@ class ACBoxPosition:
     quantity: str
     variant: BoxVariant = "with_extension"
     facade_thickness: str | None = None
+    cassette_thickness: str = "0.8"
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ WITHOUT_EXTENSION_CELLS: tuple[dict[str, str], ...] = (
         "depth": "C4",
         "width": "C5",
         "facade_thickness": "C6",
+        "cassette_thickness": "C8",
         "color": "C11",
         "quantity": "C14",
         "unit_price": "C13",
@@ -43,6 +45,7 @@ WITHOUT_EXTENSION_CELLS: tuple[dict[str, str], ...] = (
         "depth": "C36",
         "width": "C37",
         "facade_thickness": "C38",
+        "cassette_thickness": "C40",
         "color": "C43",
         "quantity": "C46",
         "unit_price": "C45",
@@ -53,6 +56,7 @@ WITHOUT_EXTENSION_CELLS: tuple[dict[str, str], ...] = (
         "depth": "C68",
         "width": "C69",
         "facade_thickness": "C70",
+        "cassette_thickness": "C72",
         "color": "C75",
         "quantity": "C78",
         "unit_price": "C77",
@@ -66,6 +70,7 @@ WITH_EXTENSION_CELLS: tuple[dict[str, str], ...] = (
         "depth": "C4",
         "width": "C5",
         "facade_thickness": "C6",
+        "cassette_thickness": "C8",
         "color": "C11",
         "quantity": "C14",
         "unit_price": "C13",
@@ -76,6 +81,7 @@ WITH_EXTENSION_CELLS: tuple[dict[str, str], ...] = (
         "depth": "C37",
         "width": "C38",
         "facade_thickness": "C39",
+        "cassette_thickness": "C41",
         "color": "C44",
         "quantity": "C47",
         "unit_price": "C46",
@@ -86,6 +92,7 @@ WITH_EXTENSION_CELLS: tuple[dict[str, str], ...] = (
         "depth": "C70",
         "width": "C71",
         "facade_thickness": "C72",
+        "cassette_thickness": "C74",
         "color": "C77",
         "quantity": "C80",
         "unit_price": "C79",
@@ -103,6 +110,7 @@ def build_single_position(params: dict[str, Any], quantity: Any) -> ACBoxPositio
         return None
     variant = normalize_variant(params.get("тип_короба") or params.get("тип"))
     facade_thickness = params.get("толщина_фасада")
+    cassette_thickness = params.get("толщина_кассеты") or "0.8"
     return ACBoxPosition(
         width=str(width),
         height=str(height),
@@ -111,6 +119,7 @@ def build_single_position(params: dict[str, Any], quantity: Any) -> ACBoxPositio
         quantity=str(quantity),
         variant=variant,
         facade_thickness=str(facade_thickness) if facade_thickness not in (None, "") else None,
+        cassette_thickness=str(cassette_thickness).replace(",", "."),
     )
 
 

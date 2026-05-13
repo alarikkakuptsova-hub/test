@@ -27,6 +27,16 @@ def _transcribe_sync(audio_path: str) -> str:
     if model is None:
         raise RuntimeError("Whisper model is unavailable. Install or cache the model first.")
 
-    segments, _info = model.transcribe(audio_path)
+    segments, _info = model.transcribe(
+        audio_path,
+        language=config.WHISPER_LANGUAGE,
+        beam_size=config.WHISPER_BEAM_SIZE,
+        vad_filter=config.WHISPER_VAD_FILTER,
+        initial_prompt=(
+            "Заявка на расчет: балконные ограждения, ограждения для "
+            "незадымляемых переходов, короба кондиционеров, длина, высота, "
+            "цвет, город поставки, дата поставки, клиент, объект."
+        ),
+    )
     texts = [segment.text.strip() for segment in segments if segment.text.strip()]
     return " ".join(texts)

@@ -223,9 +223,9 @@ No separate manager task is created.
 The card receives:
 - KPI PDF uploaded to the task
 - drawing uploaded to the task, if present
-- plain document-name notes in task chat and `description`, for example `КП: <filename>` and `Чертёж: <filename>`
+- document notes in task chat and `description`, rendered as clickable filenames, for example `КП: <a href="uploaded_url"><filename></a>` and `Чертёж: <a href="uploaded_url"><filename></a>`
 
-Do not save raw URLs, hidden links, or clickable HTML links anywhere in the YouGile card text. Files are already stored in YouGile as task uploads.
+Do not show raw `yougile.com/user-data/...` URLs as visible text. The visible text must be the readable filename, with the uploaded URL only inside the anchor target.
 
 ### Calculator synchronization
 

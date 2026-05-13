@@ -20,7 +20,7 @@ def test_ac_boxes_missing_rules_require_facade_for_extension():
         }
     )
 
-    assert missing == ["толщина_фасада"]
+    assert missing == ["толщина_фасада", "толщина_кассеты"]
 
 
 def test_ac_boxes_build_excel_params_creates_position_and_normalizes_color():
@@ -32,7 +32,8 @@ def test_ac_boxes_build_excel_params_creates_position_and_normalizes_color():
                 "высота": "600",
                 "глубина": "550",
                 "цвет": "шоколад",
-                "тип_короба": "без удлинителя",
+            "тип_короба": "без удлинителя",
+            "толщина_кассеты": "0.8",
             },
             "quantity": 20,
         }
@@ -46,9 +47,10 @@ def test_ac_boxes_build_excel_params_creates_position_and_normalizes_color():
         "height": "600",
         "depth": "550",
         "color": "8017",
-        "quantity": "20",
-        "facade_thickness": None,
-    }
+            "quantity": "20",
+            "facade_thickness": None,
+            "cassette_thickness": "0.8",
+        }
 
 
 def test_ac_boxes_confirmation_blocker_only_counts_distinct_sizes():

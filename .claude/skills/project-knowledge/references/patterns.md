@@ -171,7 +171,7 @@ Retries must reuse completed external operations:
 - Ollama fallback timeout is configurable via `OLLAMA_TIMEOUT_SECONDS` and defaults to 300 seconds. On timeout/HTTP/JSON failure, intake returns the deterministic extraction result and continues to confirmation or missing-field questions when possible.
 - 2026-05-13 local Ollama check: `qwen2.5:7b` was loaded and answered a short JSON prompt in about 25 seconds, while full live quality prompts still timed out at 300 seconds on CPU. Do not reduce `OLLAMA_TIMEOUT_SECONDS` below the observed short-prompt latency without a new local model check.
 - The real multiline AC-box dry-run is protected by `tests/test_intake_logic.py::test_dry_run_freeform_multiline_ac_box_reaches_confirmation_without_ollama`; it must reach `confirm_order` without calling Ollama.
-- 2026-05-13: user verified the freshly restarted real Telegram bot with the multiline AC-box request (`1000х700х600`); request `55` completed Excel, Google Sheets row `96`, and YouGile card `2092dac4-8ea6-490c-a9df-78846ef3e2b4`. The same live check exposed a YouGile document visibility bug: `upload-file` returned a URL, but only the filename appeared in the card. Preserve uploaded URLs as filename links; request `55` was re-published after the fix.
+- 2026-05-13: user verified the freshly restarted real Telegram bot with the multiline AC-box request (`1000х700х600`); request `55` completed Excel, Google Sheets row `96`, and YouGile card `2092dac4-8ea6-490c-a9df-78846ef3e2b4`. Later live inspection showed that direct visible `yougile.com/user-data/...` URLs are flagged by Chrome/Safe Browsing, so card text must show clickable filenames rather than raw URLs.
 - Vision-model selection for drawings/images is a separate decision gate; do not mix it with text-intake parser coverage.
 - 2026-05-13 manager-level drawing test found that AC-box calculators lack `МЕСТО_ЧЕРТЕЖА` but contain the placeholder text `место для чертежа`; request `56` failed at Excel before the fallback was added. Follow-up polish fixed stretched drawing placement and repeated AC-box names in empty КП rows. This is covered by `tests/test_excel_service.py::test_insert_drawing_falls_back_to_placeholder_text`, `test_fit_drawing_to_anchor_preserves_aspect_ratio`, and AC-box КП row assertions.
 - 2026-05-13 fresh live manager-level drawing test passed as request `57`: confirmation prompt, drawing upload, Excel with placeholder fallback, Sheets row `102`, YouGile card `92988156-d036-4118-a656-d7ed714b6eb9`, КП upload, drawing upload, and drawing-selection note all completed.
@@ -240,7 +240,7 @@ Each new order creates one card:
 - **Title:** `{object_name} — {product_type}` (e.g. `ЖК Семейный — Ограждения для застеклённых лоджий`)
 - **Column:** determined by product_type → column UUID mapping (see table below)
 - **Description:** contact name + product type + params list
-- **Documents:** uploaded files must be reachable from the card. `attach_offer_pdf` and `attach_drawing` upload via `upload-file`, then write the returned URL as an HTML link on the readable filename in chat `textHtml` and task description. Filename-only entries are not enough.
+- **Documents:** `attach_offer_pdf` and `attach_drawing` upload files via `upload-file`, then write document notes in chat `textHtml` and task description as clickable filenames (`КП: <a href="uploaded_url"><filename></a>`). Do not publish raw visible URLs such as `КП: https://yougile.com/user-data/...`; the visible text must stay a readable filename.
 
 No separate "manager task" is created in YouGile. Manager follow-up is tracked in Google Sheets (gray cells in the plan).
 
@@ -257,3 +257,10 @@ No separate "manager task" is created in YouGile. Manager follow-up is tracked i
 | КАЛЬКУЛЯТОРЫ | `04bf7880-997f-4c42-819e-92c9bb7824ab` |
 
 Legacy aliases such as `Балконы / ограждения` and `Незадымляемые переходы` can appear in older Sheets rows and reports, but new bot output should use canonical product names from `bot/services/llm.py`.
+
+### Manager-level edit UX
+
+- Confirmation/edit menus should include product defaults that managers may need to change, not only fields originally present in the request. Balcony and `Ограждения для незадымляемых переходов` requests must expose `Высота общая` and `Цвет`.
+- Manager-facing summaries must render Russian labels and values. Internal enum values such as `with_extension` are implementation details and must not appear in Telegram text.
+- Every product flow asks whether a drawing exists before external writes. This includes normal confirmation, keeping defaults, and editing default height/color.
+- If a КП workbook has no named drawing range and no visible drawing placeholder, balcony and `Ограждения для незадымляемых переходов` products use the right-side КП fallback drawing area. Keep the separate YouGile drawing upload, and show the uploaded document as a clickable filename in YouGile.

@@ -98,6 +98,12 @@ def set_ac_box_variant(params: dict[str, Any], variant: str) -> dict[str, Any]:
     return updated
 
 
+def set_ac_box_cassette_thickness(params: dict[str, Any], value: str) -> dict[str, Any]:
+    updated = dict(params)
+    updated["толщина_кассеты"] = str(value).strip().replace(",", ".") or "0.8"
+    return updated
+
+
 def position_to_mapping(position: ac_boxes.ACBoxPosition) -> dict[str, str | None]:
     return {
         "variant": position.variant,
@@ -107,6 +113,7 @@ def position_to_mapping(position: ac_boxes.ACBoxPosition) -> dict[str, str | Non
         "color": position.color,
         "quantity": position.quantity,
         "facade_thickness": position.facade_thickness,
+        "cassette_thickness": position.cassette_thickness,
     }
 
 
@@ -121,6 +128,7 @@ def positions_from_params(params: dict[str, Any]) -> list[ac_boxes.ACBoxPosition
     if not isinstance(raw_positions, list):
         return []
     positions: list[ac_boxes.ACBoxPosition] = []
+    common_cassette_thickness = params.get("толщина_кассеты") or "0.8"
     for raw in raw_positions:
         if not isinstance(raw, dict):
             continue
@@ -135,6 +143,7 @@ def positions_from_params(params: dict[str, Any]) -> list[ac_boxes.ACBoxPosition
                 quantity=str(raw["quantity"]),
                 variant=ac_boxes.normalize_variant(raw.get("variant")),
                 facade_thickness=str(raw["facade_thickness"]) if raw.get("facade_thickness") else None,
+                cassette_thickness=str(raw.get("cassette_thickness") or common_cassette_thickness).replace(",", "."),
             )
         )
     return positions
@@ -147,6 +156,7 @@ def _rules_for(data: dict[str, Any]) -> ProductIntakeRules | None:
 
 def _build_ac_boxes_excel_params(data: dict[str, Any]) -> dict[str, Any]:
     params = dict(data.get("params", {}))
+    params.setdefault("толщина_кассеты", "0.8")
     if data.get("quantity") is not None:
         params.setdefault("количество", str(data["quantity"]))
     position = ac_boxes.build_single_position(params, data.get("quantity"))
@@ -184,12 +194,14 @@ def _render_ac_boxes_order_summary(data: dict[str, Any]) -> str:
             position_variant = ac_boxes.normalize_variant(position.get("variant"))
             color = normalize_color(str(position.get("color") or "")) or position.get("color")
             facade = position.get("facade_thickness")
+            cassette = position.get("cassette_thickness") or params.get("толщина_кассеты") or "0.8"
             details = (
                 f"{position.get('width')}×{position.get('height')}×{position.get('depth')} мм, "
-                f"RAL {color}, {position.get('quantity')} шт, {variant_label(position_variant)}"
+                f"RAL {color}, {position.get('quantity')} шт, {variant_label(position_variant)}, "
+                f"кассета металл {cassette} мм"
             )
             if position_variant == "with_extension":
-                details += f", фасад {facade} мм"
+                details += f", фасад (утеплитель + вент зазор) {facade} мм"
             lines.append(f"- Короб {index}: {details}")
     return "\n".join(lines)
 
@@ -214,15 +226,24 @@ def _missing_for_ac_boxes(data: dict[str, Any]) -> list[str]:
         if not data.get(required_field):
             missing.append(required_field)
     if has_positions:
+        positions = params.get("positions") if isinstance(params.get("positions"), list) else []
+        if not params.get("толщина_кассеты") and not all(
+            isinstance(position, dict) and position.get("cassette_thickness") for position in positions
+        ):
+            missing.append("толщина_кассеты")
         return list(dict.fromkeys(missing))
     for param_name in ("ширина", "высота", "глубина", "цвет"):
         if not params.get(param_name):
             missing.append(param_name)
+    if params.get("_dimensions_order_unconfirmed"):
+        missing.append("размеры_короба")
     variant_raw = params.get("тип_короба") or params.get("тип")
     if not variant_raw:
         missing.append("тип_короба")
     elif ac_boxes.normalize_variant(variant_raw) == "with_extension" and not params.get("толщина_фасада"):
         missing.append("толщина_фасада")
+    if not params.get("толщина_кассеты"):
+        missing.append("толщина_кассеты")
     return list(dict.fromkeys(missing))
 
 
@@ -267,6 +288,19 @@ PRODUCT_RULES: dict[str, ProductIntakeRules] = {
                         value="without_extension",
                         callback_data="ac_box_variant_without_extension",
                         edit_callback_data="edit_ac_box_variant_without_extension",
+                    ),
+                ),
+            ),
+            FieldOptions(
+                field_name="толщина_кассеты",
+                prompt="Толщина кассеты: оставить металл 0,8 мм или указать другую толщину?",
+                missing_notice="По умолчанию тип кассеты — металл, толщина 0,8 мм. Можно оставить значение кнопкой или написать другую толщину.",
+                choices=(
+                    FieldOptionChoice(
+                        label="Оставить 0,8 мм",
+                        value="0.8",
+                        callback_data="ac_box_cassette_thickness_default",
+                        edit_callback_data="edit_ac_box_cassette_thickness_default",
                     ),
                 ),
             ),

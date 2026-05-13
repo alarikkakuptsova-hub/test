@@ -89,6 +89,10 @@ def test_extract_phone_prefers_labeled_phone_over_numeric_markers():
     assert llm._extract_phone(text) == "+79991234567"
 
 
+def test_extract_client_name_normalizes_lowercase_company_prefix():
+    assert llm._extract_client_name("Клиент: ооо Хамада") == "ООО Хамада"
+
+
 def test_extract_phone_does_not_cross_line_boundaries():
     text = "+7 999 123-45-67\n1000х700х600"
 
@@ -171,6 +175,7 @@ def test_pre_extract_from_text_returns_complete_structured_request():
         "product_type": llm.PRODUCT_BALCONIES,
         "params": {
             "длина": "2000",
+            "высота_общая": "1200",
         },
         "missing": [],
         "client_name": "ООО Тест Т18",
@@ -249,7 +254,7 @@ def test_ac_boxes_pre_extracts_three_positions():
     result = llm._pre_extract_from_text(text)
 
     assert result["product_type"] == llm.PRODUCT_AC_BOXES
-    assert result["missing"] == []
+    assert result["missing"] == ["толщина_кассеты"]
     assert result["params"]["positions"] == [
         {
             "width": "900",
@@ -358,6 +363,7 @@ async def test_extract_params_skips_ollama_for_freeform_multiline_ac_box(monkeyp
         "ширина": "1000",
         "высота": "700",
         "глубина": "600",
+        "_dimensions_order_unconfirmed": "1000×700×600",
         "цвет": "7024",
         "тип_короба": "without_extension",
     }
@@ -367,7 +373,7 @@ async def test_extract_params_skips_ollama_for_freeform_multiline_ac_box(monkeyp
     assert result["quantity"] == 2
     assert result["delivery_date"] == "20.05.2026"
     assert result["delivery_city"] == "Владивосток"
-    assert result["missing"] == []
+    assert result["missing"] == ["размеры_короба", "толщина_кассеты"]
 
 
 @pytest.mark.asyncio
@@ -445,6 +451,28 @@ def test_balcony_short_alias_over_threshold_can_be_routed_to_smoke_passages():
     assert result["product_type"] == llm.PRODUCT_BALCONIES
     assert length_mm == 4500
     assert llm.resolve_balcony_product_by_length(length_mm) == llm.PRODUCT_SMOKE_PASSAGES
+
+
+def test_balcony_request_extracts_explicit_height_and_color_defaults_override():
+    result = llm._pre_extract_from_text(
+        "Посчитай балконные ограждения. Длина: 242 м. Высота: 1030 мм. Цвет: 9006."
+    )
+
+    assert result["product_type"] == llm.PRODUCT_BALCONIES
+    assert result["params"]["длина"] == "242 м"
+    assert result["params"]["высота_общая"] == "1030"
+    assert result["params"]["цвет"] == "9006"
+
+
+def test_smoke_passage_request_extracts_explicit_height_and_color_defaults_override():
+    result = llm._pre_extract_from_text(
+        "Ограждения для незадымляемых переходов. Длина: 242000. Высота ограждения: 1030 мм. Цвет: RAL 9006."
+    )
+
+    assert result["product_type"] == llm.PRODUCT_SMOKE_PASSAGES
+    assert result["params"]["длина"] == "242000"
+    assert result["params"]["высота_общая"] == "1030"
+    assert result["params"]["цвет"] == "9006"
 
 
 @pytest.mark.asyncio
@@ -554,6 +582,8 @@ async def test_extract_params_uses_selected_product_for_forwarded_basket_followu
     assert result["params"]["глубина"] == "900"
     assert "цвет" in result["missing"]
     assert "тип_короба" in result["missing"]
+    assert "размеры_короба" in result["missing"]
+    assert "толщина_кассеты" in result["missing"]
 
 
 @pytest.mark.asyncio

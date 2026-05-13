@@ -231,6 +231,7 @@ PRODUCTS: tuple[ProductConfig, ...] = (
         defaults={"высота_общая": "1250", "цвет": "9005"},
         quantity_param="количество",
         normalize_length_param="длина",
+        defaults_confirmation_fields=("высота_общая", "цвет"),
         critical_fields=frozenset({"delivery_date", "client_name"}),
     ),
 )

@@ -39,6 +39,9 @@ Deployment process, infrastructure, and production operations for AI agents.
 | `YOUGILE_API_KEY` | YouGile REST API key |
 | `OLLAMA_BASE_URL` | Ollama server URL (default: `http://localhost:11434`) |
 | `WHISPER_MODEL` | faster-whisper model name (default: `small`) |
+| `WHISPER_LANGUAGE` | faster-whisper transcription language hint (default: `ru`) |
+| `WHISPER_BEAM_SIZE` | faster-whisper beam search size for better voice recognition (default: `5`) |
+| `WHISPER_VAD_FILTER` | enable faster-whisper VAD filter for voice notes (default: `true`) |
 | `DIGEST_TIME` | Morning digest send time in HH:MM format (e.g., `09:00`) |
 | `DIGEST_CHAT_ID` | Telegram chat/group ID to send the morning digest to |
 | `CALCULATORS_DIR` | Absolute path to the folder containing Excel calculator files |

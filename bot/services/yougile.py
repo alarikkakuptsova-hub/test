@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import tempfile
 from typing import Any
+from html import escape
 from urllib.parse import unquote, urljoin, urlparse
 
 from bot.config import config
@@ -134,16 +135,17 @@ async def _attach_file_to_task(task_id: str, file_path: str, label: str, descrip
 
     upload = await _upload_file(file)
     full_url = str(upload["fullUrl"])
+    note_html = _build_description_file_note(description_prefix, file.name, full_url)
     await _post_chat_message(
         task_id,
-        text=f"{label}: {file.name} {full_url}",
-        text_html=f'<p>{label}: <a href="{full_url}">{file.name}</a></p>',
+        text=f"{label}: {file.name}",
+        text_html=f"<p>{note_html}</p>",
         label=label,
     )
     try:
         await _append_description_link(
             task_id,
-            _build_description_file_note(description_prefix, file.name, full_url),
+            note_html,
         )
     except Exception:
         logger.exception("Failed to append %s link to YouGile task description", label)
@@ -191,8 +193,8 @@ async def _append_description_link(task_id: str, line: str) -> None:
         await response.json()
 
 
-def _build_description_file_note(label: str, filename: str, url: str) -> str:
-    return f'{label}: <a href="{url}">{filename}</a>'
+def _build_description_file_note(label: str, filename: str, full_url: str) -> str:
+    return f'{escape(label)}: <a href="{escape(full_url, quote=True)}">{escape(filename)}</a>'
 
 
 def _build_drawing_selection_notes(selection: dict[str, Any]) -> list[str]:

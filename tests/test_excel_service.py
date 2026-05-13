@@ -309,12 +309,14 @@ def test_fill_params_uses_ac_box_without_extension_blocks():
     assert boxes["C4"].value == "550"
     assert boxes["C5"].value == "900"
     assert boxes["C6"].value == "0"
+    assert boxes["C8"].value == "0.8"
     assert boxes["C11"].value == "7024"
     assert boxes["C14"].value == "20"
     assert boxes["C35"].value == "500"
     assert boxes["C36"].value == "450"
     assert boxes["C37"].value == "800"
     assert boxes["C38"].value == "0"
+    assert boxes["C40"].value == "0.8"
     assert boxes["C43"].value == "9003"
     assert boxes["C46"].value == "5"
     assert workbook.sheets["КП"].cells["B28"].value == '=IF($G$28<=0, "-", B27)'
@@ -335,6 +337,7 @@ def test_fill_params_uses_ac_box_with_extension_blocks():
                     "height": "700",
                     "depth": "600",
                     "facade_thickness": "300",
+                    "cassette_thickness": "1.0",
                     "color": "RAL 9005",
                     "quantity": "12",
                 },
@@ -356,12 +359,14 @@ def test_fill_params_uses_ac_box_with_extension_blocks():
     assert boxes["C4"].value == "600"
     assert boxes["C5"].value == "1000"
     assert boxes["C6"].value == "300"
+    assert boxes["C8"].value == "1.0"
     assert boxes["C11"].value == "9005"
     assert boxes["C14"].value == "12"
     assert boxes["C36"].value == "600"
     assert boxes["C37"].value == "550"
     assert boxes["C38"].value == "900"
     assert boxes["C39"].value == "250"
+    assert boxes["C41"].value == "0.8"
     assert boxes["C44"].value == "8017"
     assert boxes["C47"].value == "7"
 
@@ -576,6 +581,37 @@ def test_insert_drawing_skips_when_no_range_or_placeholder(caplog):
 
     assert workbook.sheets["КП"].pictures.added == []
     assert "no drawing placeholder" in caplog.text
+
+
+def test_insert_drawing_uses_balcony_fallback_area_when_no_placeholder(caplog):
+    class SheetWithoutDrawingRange(DummySheet):
+        def range(self, cell_name):
+            if cell_name == "МЕСТО_ЧЕРТЕЖА":
+                raise RuntimeError("name not found")
+            return super().range(cell_name)
+
+    workbook = DummyWorkbook()
+    workbook.sheets["КП"] = SheetWithoutDrawingRange()
+    anchor = workbook.sheets["КП"].range("F26:I55")
+    anchor.left = 500
+    anchor.top = 250
+    anchor.width = 360
+    anchor.height = 260
+
+    excel._insert_drawing(workbook, "data/temp/drawing.jpg", excel.PRODUCT_BALCONIES)
+
+    assert workbook.sheets["КП"].pictures.added == [
+        (
+            "data/temp/drawing.jpg",
+            {
+                "left": 512.0,
+                "top": 262.0,
+                "width": 336.0,
+                "height": 236.0,
+            },
+        )
+    ]
+    assert "no drawing placeholder" not in caplog.text
 
 
 def test_insert_drawing_uses_named_range_when_present():

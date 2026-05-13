@@ -344,6 +344,9 @@ def _extract_params_from_text(text: str, product_type: str | None) -> dict[str, 
         if length is not None:
             params["длина"] = length
 
+    if product_type in {PRODUCT_BALCONIES, PRODUCT_SMOKE_PASSAGES}:
+        params.update(_extract_balcony_optional_params_from_text(text))
+
     if "цвет" in params:
         params["цвет"] = normalize_color(str(params["цвет"])) or params["цвет"]
 
@@ -354,6 +357,26 @@ def _extract_params_from_text(text: str, product_type: str | None) -> dict[str, 
         elif "чёрн" in lowered or "черн" in lowered or "чм" in lowered:
             params["материал"] = "черный металл"
 
+    return params
+
+
+def _extract_balcony_optional_params_from_text(text: str) -> dict[str, Any]:
+    params: dict[str, Any] = {}
+    height = _extract_dimension_by_labels(
+        text,
+        (
+            "высота общая",
+            "общая высота",
+            "высота ограждения",
+            "высота",
+            "выс.",
+        ),
+    )
+    color = _extract_color_from_text(text) if re.search(r"\bцвет\b", text, re.IGNORECASE) else None
+    if height:
+        params["высота_общая"] = height
+    if color:
+        params["цвет"] = color
     return params
 
 
@@ -373,13 +396,23 @@ def _extract_ac_box_single_params(text: str) -> dict[str, Any]:
         ("глубина", "вынос", "отступ", "расстояние от стены"),
     )
     color = _extract_color_from_text(text)
-    facade = _extract_dimension_by_labels(text, ("фасад", "толщина фасада"))
+    facade = _extract_facade_thickness_from_text(text)
+    cassette_thickness = _extract_cassette_thickness_from_text(text)
     variant = _extract_ac_box_variant(text)
     triplet = _extract_dimension_triplet(text)
     if triplet:
         width = width or triplet[0]
         height = height or triplet[1]
         depth = depth or triplet[2]
+        if not all((
+            _extract_dimension_by_labels(text, ("ширина", "шир.")),
+            _extract_dimension_by_labels(text, ("высота", "выс.")),
+            _extract_dimension_by_labels(
+                text,
+                ("глубина", "вынос", "отступ", "расстояние от стены"),
+            ),
+        )):
+            params["_dimensions_order_unconfirmed"] = "×".join(triplet)
     if width:
         params["ширина"] = width
     if height:
@@ -390,6 +423,8 @@ def _extract_ac_box_single_params(text: str) -> dict[str, Any]:
         params["цвет"] = color
     if facade:
         params["толщина_фасада"] = facade
+    if cassette_thickness:
+        params["толщина_кассеты"] = cassette_thickness
     if variant:
         params["тип_короба"] = variant
     return params
@@ -400,7 +435,8 @@ def _extract_ac_box_positions_from_text(text: str) -> list[dict[str, Any]]:
     if not matches:
         return []
     common_variant = _extract_ac_box_variant(text)
-    common_facade = _extract_dimension_by_labels(text, ("фасад", "толщина фасада"))
+    common_facade = _extract_facade_thickness_from_text(text)
+    common_cassette = _extract_cassette_thickness_from_text(text)
     positions: list[dict[str, Any]] = []
     for index, match in enumerate(matches):
         start = match.end()
@@ -414,6 +450,8 @@ def _extract_ac_box_positions_from_text(text: str) -> list[dict[str, Any]]:
             params["тип_короба"] = common_variant
         if common_facade and "толщина_фасада" not in params:
             params["толщина_фасада"] = common_facade
+        if common_cassette and "толщина_кассеты" not in params:
+            params["толщина_кассеты"] = common_cassette
         mapped = _ac_box_position_mapping_from_params(params)
         if mapped is not None:
             positions.append(mapped)
@@ -434,7 +472,44 @@ def _ac_box_position_mapping_from_params(params: dict[str, Any]) -> dict[str, An
     }
     if params.get("толщина_фасада"):
         result["facade_thickness"] = str(params["толщина_фасада"])
+    if params.get("толщина_кассеты"):
+        result["cassette_thickness"] = str(params["толщина_кассеты"]).replace(",", ".")
     return result
+
+
+def _extract_facade_thickness_from_text(text: str) -> str | None:
+    labeled = _extract_dimension_by_labels(
+        text,
+        (
+            "толщина фасада",
+            "фасад",
+            "утеплитель + вент зазор",
+            "утеплитель и вент зазор",
+            "утеплитель плюс вент зазор",
+            "вент зазор",
+            "вентзазор",
+        ),
+    )
+    if labeled:
+        return labeled
+    lowered = text.casefold()
+    if "утепл" in lowered and ("вент" in lowered or "зазор" in lowered):
+        match = re.search(r"\b([0-9]{2,5})\b", text)
+        if match:
+            return match.group(1)
+    return None
+
+
+def _extract_cassette_thickness_from_text(text: str) -> str | None:
+    patterns = (
+        r"(?:толщина\s+кассеты|кассета|металл)\s*[:=]?\s*([0-9]+(?:[,.][0-9]+)?)",
+        r"([0-9]+(?:[,.][0-9]+)?)\s*мм\s*(?:кассета|металл)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            return match.group(1).replace(",", ".")
+    return None
 
 
 def _extract_dimension_by_labels(text: str, labels: tuple[str, ...]) -> str | None:
@@ -802,7 +877,7 @@ def _parse_date_value(value: str) -> _date | None:
 def _extract_client_name(source_text: str) -> str | None:
     labeled = _extract_labeled_value(source_text, ("клиент", "заказчик", "контрагент"))
     if labeled:
-        return labeled
+        return _normalize_client_name(labeled)
 
     no_colon = re.search(
         r"(?i:клиент|заказчик|контрагент)\s+([А-ЯЁ][А-Яа-яЁё\-]+(?:\s+[А-ЯЁ][А-Яа-яЁё\-]+){0,2})",
@@ -811,10 +886,18 @@ def _extract_client_name(source_text: str) -> str | None:
     if no_colon:
         return no_colon.group(1).strip()
 
-    company = re.search(r"\b(ООО|ИП|АО)\s+[^.,;\n]+", source_text)
+    company = re.search(r"\b(ООО|ИП|АО)\s+[^.,;\n]+", source_text, re.IGNORECASE)
     if company:
-        return company.group(0).strip(" \"'")
+        return _normalize_client_name(company.group(0))
     return None
+
+
+def _normalize_client_name(value: str) -> str:
+    cleaned = value.strip(" \"'")
+    for prefix in ("ооо", "ип", "ао"):
+        if cleaned.casefold().startswith(prefix + " "):
+            return prefix.upper() + cleaned[len(prefix):]
+    return cleaned
 
 
 def _extract_labeled_value(source_text: str, labels: tuple[str, ...]) -> str | None:
@@ -1015,6 +1098,8 @@ def _merge_missing_fields(result: dict[str, Any]) -> list[str]:
     }
     if product_type in REQUIRED_PARAMS:
         allowed_missing.update(REQUIRED_PARAMS[product_type])
+    if product_type == PRODUCT_AC_BOXES:
+        allowed_missing.update({"размеры_короба", "толщина_кассеты"})
 
     missing: list[str] = []
     for item in result.get("missing", []):
@@ -1044,6 +1129,11 @@ def _merge_missing_fields(result: dict[str, Any]) -> list[str]:
             for name in REQUIRED_PARAMS[product_type]:
                 if not params.get(name) and name not in missing:
                     missing.append(name)
+    if product_type == PRODUCT_AC_BOXES:
+        if params.get("_dimensions_order_unconfirmed") and "размеры_короба" not in missing:
+            missing.append("размеры_короба")
+        if not params.get("толщина_кассеты") and "толщина_кассеты" not in missing:
+            missing.append("толщина_кассеты")
     return missing
 
 

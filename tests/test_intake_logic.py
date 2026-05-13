@@ -350,6 +350,7 @@ async def test_request_order_confirmation_sets_waiting_confirm():
             'глубина': '550',
             'цвет': 'графит',
             'тип_короба': 'без удлинителя',
+            'толщина_кассеты': '0.8',
         },
         client_name='ООО Ромашка',
         client_phone=None,
@@ -364,7 +365,7 @@ async def test_request_order_confirmation_sets_waiting_confirm():
     assert result['status'] == 'confirm_order'
     assert 'Продукт: Короба кондиционеров' in result['summary']
     assert 'Тип: Без удлинителя' in result['summary']
-    assert '900×600×550 мм, RAL 7024, 2 шт' in result['summary']
+    assert '900×600×550 мм, RAL 7024, 2 шт, Без удлинителя, кассета металл 0.8 мм' in result['summary']
     assert 'Объект: ЖК Тест' in result['summary']
     assert state.state == IntakeForm.waiting_confirm
 
@@ -385,7 +386,7 @@ async def test_ac_boxes_missing_requires_variant_and_color():
     result = await intake._request_order_confirmation(state)
 
     assert result['status'] == 'need_params'
-    assert result['missing'] == ['цвет', 'тип_короба']
+    assert result['missing'] == ['цвет', 'тип_короба', 'толщина_кассеты']
     assert state.state == IntakeForm.waiting_params
 
 
@@ -411,7 +412,7 @@ async def test_ac_boxes_with_extension_requires_facade_thickness():
     result = await intake._request_order_confirmation(state)
 
     assert result['status'] == 'need_params'
-    assert result['missing'] == ['толщина_фасада']
+    assert result['missing'] == ['толщина_фасада', 'толщина_кассеты']
 
 
 def test_build_excel_params_creates_ac_box_position():
@@ -424,6 +425,7 @@ def test_build_excel_params_creates_ac_box_position():
                 'глубина': '550',
                 'цвет': 'шоколад',
                 'тип_короба': 'без удлинителя',
+                'толщина_кассеты': '0.8',
             },
             'quantity': 20,
         }
@@ -437,8 +439,9 @@ def test_build_excel_params_creates_ac_box_position():
             'height': '600',
             'depth': '550',
             'color': '8017',
-            'quantity': '20',
-            'facade_thickness': None,
+                'quantity': '20',
+                'facade_thickness': None,
+                'cassette_thickness': '0.8',
         }
     ]
 
@@ -455,6 +458,7 @@ async def test_confirm_send_asks_for_drawing_before_external_steps(monkeypatch):
             'глубина': '550',
             'цвет': '7024',
             'тип_короба': 'without_extension',
+            'толщина_кассеты': '0.8',
         },
         client_name='ООО Ромашка',
         object_name='ЖК Тест',
@@ -473,6 +477,67 @@ async def test_confirm_send_asks_for_drawing_before_external_steps(monkeypatch):
 
     assert result == {'status': 'ask_drawing'}
     assert state.state == IntakeForm.waiting_drawing_decision
+
+
+@pytest.mark.asyncio
+async def test_defaults_keep_asks_for_drawing_before_external_steps(monkeypatch):
+    state = DummyState()
+    message = DummyMessage()
+    callback = DummyCallback('defaults_keep', message=message, user_id=5)
+    await state.update_data(
+        request_id=1,
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        params={'длина': '3000'},
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        quantity=2,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+        dry_run=False,
+    )
+    monkeypatch.setattr(
+        intake,
+        'continue_after_params',
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('external steps should wait for drawing decision')),
+    )
+
+    await intake.on_defaults_keep(callback, state)
+    data = await state.get_data()
+
+    assert data['defaults_confirmed'] is True
+    assert data['params']['высота_общая'] == intake.BALCONY_DEFAULT_HEIGHT
+    assert state.state == IntakeForm.waiting_drawing_decision
+    assert message.answers[-1][0] == 'Есть чертёж для этой заявки?'
+
+
+@pytest.mark.asyncio
+async def test_default_color_change_asks_for_drawing_before_external_steps(monkeypatch):
+    state = DummyState()
+    message = DummyMessage(user_id=5, text='RAL 9006')
+    await state.update_data(
+        request_id=1,
+        product_type=intake.llm.PRODUCT_SMOKE_PASSAGES,
+        params={'длина': '242000', 'высота_общая': '1030'},
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        quantity=2,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+        dry_run=False,
+    )
+    monkeypatch.setattr(
+        intake,
+        'continue_after_params',
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('external steps should wait for drawing decision')),
+    )
+
+    await intake.on_default_color(message, state)
+    data = await state.get_data()
+
+    assert data['defaults_confirmed'] is True
+    assert data['params']['цвет'] == '9006'
+    assert state.state == IntakeForm.waiting_drawing_decision
+    assert message.answers[-1][0] == 'Есть чертёж для этой заявки?'
 
 
 @pytest.mark.asyncio
@@ -516,7 +581,7 @@ async def test_ac_box_variant_button_fills_type_and_reaches_confirmation():
     message = DummyMessage()
     await state.update_data(
         product_type=intake.llm.PRODUCT_AC_BOXES,
-        params={'ширина': '900', 'высота': '600', 'глубина': '550', 'цвет': 'графит'},
+        params={'ширина': '900', 'высота': '600', 'глубина': '550', 'цвет': 'графит', 'толщина_кассеты': '0.8'},
         client_name='ООО Ромашка',
         object_name='ЖК Тест',
         quantity=2,
@@ -547,6 +612,7 @@ async def test_ac_boxes_positions_reach_confirmation_without_top_level_quantity(
                     'color': '7024',
                     'quantity': '10',
                     'variant': 'without_extension',
+                    'cassette_thickness': '0.8',
                 },
                 {
                     'width': '1000',
@@ -555,6 +621,7 @@ async def test_ac_boxes_positions_reach_confirmation_without_top_level_quantity(
                     'color': '9003',
                     'quantity': '5',
                     'variant': 'without_extension',
+                    'cassette_thickness': '0.8',
                 },
             ]
         },
@@ -585,6 +652,7 @@ async def test_ac_boxes_more_than_three_positions_requires_new_calculation():
                     'color': '7024',
                     'quantity': '1',
                     'variant': 'without_extension',
+                    'cassette_thickness': '0.8',
                 }
                 for index in range(4)
             ]
@@ -615,6 +683,7 @@ async def test_ac_boxes_more_than_three_colors_same_size_can_confirm():
                     'color': color,
                     'quantity': '1',
                     'variant': 'without_extension',
+                    'cassette_thickness': '0.8',
                 }
                 for color in ('7024', '9003', '8017', '9005')
             ]
@@ -643,6 +712,7 @@ async def test_confirm_edit_shows_field_menu_without_clearing_state():
             'глубина': '550',
             'цвет': '7024',
             'тип_короба': 'without_extension',
+            'толщина_кассеты': '0.8',
         },
         client_name='ООО Ромашка',
         object_name='ЖК Тест',
@@ -664,6 +734,78 @@ async def test_confirm_edit_shows_field_menu_without_clearing_state():
 
 
 @pytest.mark.asyncio
+async def test_balcony_edit_menu_includes_default_height_and_color():
+    state = DummyState()
+    message = DummyMessage()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        params={'длина': '242000'},
+        client_name='ООО Хамада',
+        object_name='ЖК Басаргина',
+        quantity=1,
+        delivery_date='05.11.2026',
+        delivery_city='Владивосток',
+    )
+
+    await intake.on_confirm_edit(DummyCallback('confirm_edit', message=message), state)
+
+    text = message.answers[-1][0]
+    assert '- Высота общая: 1250 мм' in text
+    assert '- Цвет: RAL 9005' in text
+    keyboard = message.answers[-1][1]['reply_markup']
+    callback_ids = [row[0].callback_data for row in keyboard.inline_keyboard]
+    assert 'edit_field:высота_общая' in callback_ids
+
+
+@pytest.mark.asyncio
+async def test_smoke_passage_edit_menu_includes_default_height_and_color_after_routing():
+    state = DummyState()
+    message = DummyMessage()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_SMOKE_PASSAGES,
+        params={'длина': '242000'},
+        client_name='ООО Хамада',
+        object_name='ЖК Басаргина',
+        quantity=1,
+        delivery_date='05.11.2026',
+        delivery_city='Владивосток',
+    )
+
+    await intake.on_confirm_edit(DummyCallback('confirm_edit', message=message), state)
+
+    text = message.answers[-1][0]
+    assert '- Высота общая: 1250 мм' in text
+    assert '- Цвет: RAL 9005' in text
+    keyboard = message.answers[-1][1]['reply_markup']
+    callback_ids = [row[0].callback_data for row in keyboard.inline_keyboard]
+    assert 'edit_field:высота_общая' in callback_ids
+    assert 'edit_field:цвет' in callback_ids
+
+
+@pytest.mark.asyncio
+async def test_edit_balcony_height_updates_summary():
+    state = DummyState()
+    message = DummyMessage()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        params={'длина': '242000'},
+        client_name='ООО Хамада',
+        object_name='ЖК Басаргина',
+        quantity=1,
+        delivery_date='05.11.2026',
+        delivery_city='Владивосток',
+        edit_field='высота_общая',
+    )
+
+    await intake._handle_edit_value_input(message, state, '1030 мм')
+    data = await state.get_data()
+
+    assert data['params']['высота_общая'] == '1030'
+    assert state.state == IntakeForm.waiting_confirm
+    assert 'Высота общая: 1030 мм' in message.answers[-1][0]
+
+
+@pytest.mark.asyncio
 async def test_edit_field_button_then_text_updates_value_and_returns_confirmation():
     state = DummyState()
     message = DummyMessage()
@@ -675,6 +817,7 @@ async def test_edit_field_button_then_text_updates_value_and_returns_confirmatio
             'глубина': '550',
             'цвет': '7024',
             'тип_короба': 'without_extension',
+            'толщина_кассеты': '0.8',
         },
         client_name='ООО Ромашка',
         object_name='ЖК Тест',
@@ -706,6 +849,7 @@ async def test_edit_ac_box_variant_uses_buttons_and_revalidates_facade():
             'глубина': '550',
             'цвет': '7024',
             'тип_короба': 'without_extension',
+            'толщина_кассеты': '0.8',
         },
         client_name='ООО Ромашка',
         object_name='ЖК Тест',
@@ -724,6 +868,35 @@ async def test_edit_ac_box_variant_uses_buttons_and_revalidates_facade():
     assert data['params']['тип_короба'] == 'with_extension'
     assert state.state == IntakeForm.waiting_params
     assert data['missing'] == ['толщина_фасада']
+
+
+@pytest.mark.asyncio
+async def test_ac_box_edit_menu_renders_variant_in_russian():
+    state = DummyState()
+    message = DummyMessage()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={
+            'ширина': '570',
+            'высота': '630',
+            'глубина': '900',
+            'цвет': '7024',
+            'тип_короба': 'with_extension',
+            'толщина_фасада': '130',
+            'толщина_кассеты': '0.8',
+        },
+        client_name='ООО Хамада',
+        object_name='Дом 570',
+        quantity=240,
+        delivery_date='05.11.2026',
+        delivery_city='Владивосток',
+    )
+
+    await intake.on_confirm_edit(DummyCallback('confirm_edit', message=message), state)
+
+    text = message.answers[-1][0]
+    assert '- Тип короба: С удлинителем' in text
+    assert 'with_extension' not in text
 
 
 @pytest.mark.asyncio
@@ -785,8 +958,8 @@ async def test_balcony_length_routing_preserves_decimal_meters_from_text(monkeyp
     assert data['params']['длина'] == '4500'
     assert 'Длина больше 4000 мм' in result['summary']
     assert f'Продукт: {intake.llm.PRODUCT_SMOKE_PASSAGES}' in result['summary']
-    assert '- Высота общая: 1250' in result['summary']
-    assert '- Цвет: 9005' in result['summary']
+    assert '- Высота общая: 1250 мм' in result['summary']
+    assert '- Цвет: RAL 9005' in result['summary']
     assert '- Количество: 2' in result['summary']
 
 
@@ -806,6 +979,12 @@ async def test_generated_product_fixture_reaches_confirmation_without_ollama(mon
 
     result = await intake.start_intake_flow(1, fixture.text, state)
     data = await state.get_data()
+
+    if fixture.product.product_id == 'ac_boxes':
+        assert result['status'] == 'need_params'
+        assert result['missing'] == ['толщина_кассеты']
+        assert state.state == IntakeForm.waiting_params
+        return
 
     assert result['status'] == 'confirm_order'
     assert data['product_type'] == fixture.product.display_name
@@ -1305,7 +1484,7 @@ async def test_dry_run_start_keeps_confirmation_buttons(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_dry_run_freeform_multiline_ac_box_reaches_confirmation_without_ollama(monkeypatch):
+async def test_dry_run_freeform_multiline_ac_box_asks_to_confirm_unlabeled_dimensions(monkeypatch):
     state = DummyState()
     text = '\n'.join(
         [
@@ -1330,19 +1509,51 @@ async def test_dry_run_freeform_multiline_ac_box_reaches_confirmation_without_ol
     result = await intake.start_intake_flow(5, text, state, dry_run=True)
     data = await state.get_data()
 
-    assert result['status'] == 'confirm_order'
-    assert state.state == IntakeForm.waiting_confirm
+    assert result['status'] == 'need_params'
+    assert state.state == IntakeForm.waiting_params
     assert data['dry_run'] is True
     assert data['product_type'] == intake.llm.PRODUCT_AC_BOXES
     assert data['params'] == {
         'ширина': '1000',
         'высота': '700',
         'глубина': '600',
+        '_dimensions_order_unconfirmed': '1000×700×600',
         'цвет': '7024',
         'тип_короба': 'without_extension',
     }
     assert data['client_phone'] == '+79991234567'
-    assert data['missing'] == []
+    assert data['missing'] == ['размеры_короба', 'толщина_кассеты']
+
+
+@pytest.mark.asyncio
+async def test_ac_box_dimension_confirmation_accepts_yes_and_cassette_default():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={
+            'ширина': '1000',
+            'высота': '700',
+            'глубина': '600',
+            '_dimensions_order_unconfirmed': '1000×700×600',
+            'цвет': '7024',
+            'тип_короба': 'without_extension',
+        },
+        missing=['размеры_короба', 'толщина_кассеты'],
+        retry_counts={},
+    )
+
+    result = await intake.answer_missing_param(state, 'да')
+    data = await state.get_data()
+
+    assert result['status'] == 'need_params'
+    assert result['missing'] == ['толщина_кассеты']
+    assert '_dimensions_order_unconfirmed' not in data['params']
+
+    result = await intake.answer_missing_param(state, '0,8')
+    data = await state.get_data()
+
+    assert result['status'] == 'ready'
+    assert data['params']['толщина_кассеты'] == '0.8'
 
 
 @pytest.mark.asyncio

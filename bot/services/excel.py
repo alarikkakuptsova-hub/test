@@ -130,7 +130,7 @@ def _fill_sync(
             prepared_drawing, temp_asset = _prepare_drawing_asset(drawing_path)
             try:
                 if prepared_drawing:
-                    _insert_drawing(workbook, prepared_drawing)
+                    _insert_drawing(workbook, prepared_drawing, product_type)
             finally:
                 if temp_asset is not None and temp_asset.exists():
                     temp_asset.unlink()
@@ -284,9 +284,14 @@ def _fill_params(workbook: Any, product_type: str, params: dict[str, Any]) -> No
 def _fill_ac_boxes_params(workbook: Any, params: dict[str, Any]) -> None:
     raw_positions = params.get("positions")
     if isinstance(raw_positions, list):
+        common_cassette_thickness = params.get("толщина_кассеты") or "0.8"
         positions = [
             item
-            for item in (_position_from_mapping(raw) for raw in raw_positions)
+            for item in (
+                _position_from_mapping({**raw, "cassette_thickness": raw.get("cassette_thickness") or common_cassette_thickness})
+                for raw in raw_positions
+                if isinstance(raw, dict)
+            )
             if item is not None
         ]
     else:
@@ -305,6 +310,7 @@ def _fill_ac_boxes_params(workbook: Any, params: dict[str, Any]) -> None:
         sheet.range(cells["width"]).value = position.width
         sheet.range(cells["color"]).value = position.color
         sheet.range(cells["quantity"]).value = position.quantity
+        sheet.range(cells["cassette_thickness"]).value = position.cassette_thickness
         if position.variant == "without_extension":
             sheet.range(cells["facade_thickness"]).value = "0"
         else:
@@ -323,6 +329,7 @@ def _position_from_mapping(raw: Any) -> ac_boxes.ACBoxPosition | None:
     variant = ac_boxes.normalize_variant(raw.get("variant") or raw.get("тип"))
     color = ac_boxes.normalize_color(str(raw["color"])) or str(raw["color"])
     facade = raw.get("facade_thickness")
+    cassette = raw.get("cassette_thickness") or "0.8"
     return ac_boxes.ACBoxPosition(
         width=str(raw["width"]),
         height=str(raw["height"]),
@@ -331,6 +338,7 @@ def _position_from_mapping(raw: Any) -> ac_boxes.ACBoxPosition | None:
         quantity=str(raw["quantity"]),
         variant=variant,
         facade_thickness=str(facade) if facade not in (None, "") else None,
+        cassette_thickness=str(cassette).replace(",", "."),
     )
 
 
@@ -451,9 +459,9 @@ def _first_row_after_storage_block(sheet: Any, storage_row: int) -> int:
     return row
 
 
-def _insert_drawing(workbook: Any, drawing_path: str) -> None:
+def _insert_drawing(workbook: Any, drawing_path: str, product_type: str | None = None) -> None:
     sheet = workbook.sheets["КП"]
-    anchor = _find_drawing_anchor(sheet)
+    anchor = _find_drawing_anchor(sheet, product_type)
     if anchor is None:
         logger.warning("Skipping drawing insertion: workbook has no drawing placeholder")
         return
@@ -467,7 +475,7 @@ def _insert_drawing(workbook: Any, drawing_path: str) -> None:
     )
 
 
-def _find_drawing_anchor(sheet: Any) -> Any | None:
+def _find_drawing_anchor(sheet: Any, product_type: str | None = None) -> Any | None:
     try:
         return sheet.range("МЕСТО_ЧЕРТЕЖА")
     except Exception:
@@ -485,6 +493,11 @@ def _find_drawing_anchor(sheet: Any) -> Any | None:
             value = cell.value
             if isinstance(value, str) and DRAWING_PLACEHOLDER_TEXT in value.lower():
                 return getattr(cell, "merge_area", cell)
+    if product_type in {PRODUCT_BALCONIES, PRODUCT_SMOKE_PASSAGES}:
+        try:
+            return sheet.range("F26:I55")
+        except Exception:
+            logger.debug("Could not use balcony drawing fallback range", exc_info=True)
     return None
 
 

@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     OLLAMA_MODEL: str = "qwen2.5:7b"
     OLLAMA_TIMEOUT_SECONDS: int = 300
     WHISPER_MODEL: str = "small"
+    WHISPER_LANGUAGE: str = "ru"
+    WHISPER_BEAM_SIZE: int = 5
+    WHISPER_VAD_FILTER: bool = True
     DIGEST_TIME: str = "09:00"
     CALCULATORS_DIR: str
     DATA_DIR: str
