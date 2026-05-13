@@ -731,3 +731,15 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 **Verification:**
 - Real multiline AC-box dry-run is covered by `tests/test_intake_logic.py::test_dry_run_freeform_multiline_ac_box_reaches_confirmation_without_ollama`.
 - `python scripts/pre_deploy_qa.py` -> quality slice `47 passed`, full suite `254 passed`, pytest cache warning only.
+
+## Live Telegram Multiline AC Box Check (2026-05-13)
+
+**Status:** PASS
+**Commit:** `95569bf`
+**Agent:** user + main agent
+
+**Summary:** Restarted the real Telegram bot on the current code and user verified the multiline `Короба кондиционеров` request with compact dimensions (`1000х700х600`) successfully. This confirms the live Telegram path for the deterministic parser fix, not only the local dry-run regression.
+
+**Verification:**
+- Bot restarted as `python -m bot.main` with polling log: `Run polling for bot @CALC_APDR_bot`.
+- User reported the Telegram test as successful.
