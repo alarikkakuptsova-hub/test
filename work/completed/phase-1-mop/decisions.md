@@ -676,9 +676,9 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 **Status:** Done locally, live bot restart pending
 **Commit:** uncommitted
 **Agent:** user + main agent
-**Rule:** For every product, all generated documents that are uploaded to a YouGile card must be referenced in the card `Описание` tab by readable document names only. Do not save raw URLs or hidden/clickable links in the description; the files are already stored in YouGile.
+**Rule:** For every product, all generated documents uploaded through YouGile `upload-file` must be reachable from the card. Use readable document names as links to the uploaded URL in the card chat/description; filename-only entries are not enough.
 
-**Summary:** Updated the shared YouGile attachment path used by all products. КП and drawing uploads now append plain description entries such as `КП: <filename>` and `Чертёж: <filename>`, without raw `https://yougile.com/...` URLs and without HTML links. The chat/log message text also uses the file name instead of the raw URL.
+**Summary:** Updated the shared YouGile attachment path used by all products. КП and drawing uploads first call `upload-file`, then publish the returned URL as an HTML link on the readable filename in chat and description.
 
 **Verification:**
 - `python -m pytest tests/test_yougile.py -q` -> 11 passed
@@ -710,7 +710,7 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 **Commit:** uncommitted
 **Agent:** user + main agent
 
-**Summary:** Audited `.claude/skills/project-knowledge/references/` against the current code after commit `3fd31b9`. Updated canonical product naming for `Ограждения для незадымляемых переходов`, YouGile column routing, smoke-passage required params and Excel cells, balcony calculator card title aliases, and local calculator filenames. Also removed the remaining YouGile card-link behavior from chat `textHtml`: uploaded documents are now referenced in YouGile card text by plain names only, with no raw URLs, hidden links, or clickable HTML links.
+**Summary:** Audited `.claude/skills/project-knowledge/references/` against the current code after commit `3fd31b9`. Updated canonical product naming for `Ограждения для незадымляемых переходов`, YouGile column routing, smoke-passage required params and Excel cells, balcony calculator card title aliases, and local calculator filenames. Later live verification on 2026-05-13 reversed the filename-only document rule: uploaded documents must now preserve the `upload-file` URL as a filename link.
 
 **Verification:**
 - `python -m pytest tests/test_yougile.py tests/test_llm_mapping.py tests/test_excel_service.py tests/test_sheets_colors.py -q` -> 51 passed, 1 pytest cache warning only.
@@ -738,8 +738,11 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 **Commit:** `95569bf`
 **Agent:** user + main agent
 
-**Summary:** Restarted the real Telegram bot on the current code and user verified the multiline `Короба кондиционеров` request with compact dimensions (`1000х700х600`) successfully. This confirms the live Telegram path for the deterministic parser fix, not only the local dry-run regression.
+**Summary:** Restarted the real Telegram bot on the current code and user verified the multiline `Короба кондиционеров` request with compact dimensions (`1000х700х600`) successfully. This confirms the live Telegram path for the deterministic parser fix, not only the local dry-run regression. Runtime logs then confirmed request `55` completed Excel, Google Sheets row `96`, and YouGile card `2092dac4-8ea6-490c-a9df-78846ef3e2b4`. Live card inspection then found that the КП file was not visible as an attachment because only the filename was posted after `upload-file`; the follow-up fix makes the uploaded URL visible as a filename link, and request `55` was re-published with the fixed link behavior.
 
 **Verification:**
 - Bot restarted as `python -m bot.main` with polling log: `Run polling for bot @CALC_APDR_bot`.
 - User reported the Telegram test as successful.
+- Structured runtime log: `stage=llm` completed in `16 ms` with all required fields found, followed by successful `excel`, `sheets`, `yougile_card`, and `yougile_pdf` stages.
+- User reported that YouGile showed only the filename, not an attached/reachable file; `tests/test_yougile.py` now requires uploaded URLs to be preserved in chat `textHtml` and task description.
+- Existing request `55` card was repaired by re-running `attach_offer_pdf` against the generated КП PDF after the fix.

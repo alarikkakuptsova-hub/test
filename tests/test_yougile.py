@@ -142,15 +142,16 @@ async def test_attach_offer_pdf_uploads_file_and_posts_chat_message(monkeypatch)
         assert session.calls[0][0].endswith("/upload-file")
         assert "/chats/task-123/messages" in session.calls[1][0]
         assert session.calls[1][1]["json"]["label"] == "КП"
-        assert session.calls[1][1]["json"]["text"] == "КП: test-yougile-offer.pdf"
+        assert session.calls[1][1]["json"]["text"] == (
+            "КП: test-yougile-offer.pdf https://yougile.com/user-data/test/request.pdf"
+        )
         assert "test-yougile-offer.pdf" in session.calls[1][1]["json"]["textHtml"]
-        assert "href=" not in session.calls[1][1]["json"]["textHtml"]
-        assert "https://yougile.com/user-data/test/request.pdf" not in session.calls[1][1]["json"]["textHtml"]
+        assert 'href="https://yougile.com/user-data/test/request.pdf"' in session.calls[1][1]["json"]["textHtml"]
         assert session.calls[2][0].endswith("/tasks/task-123")
         assert session.calls[3][0].endswith("/tasks/task-123")
-        assert "КП: test-yougile-offer.pdf" in session.calls[3][1]["json"]["description"]
-        assert "КП: https://yougile.com/user-data/test/request.pdf" not in session.calls[3][1]["json"]["description"]
-        assert "href=" not in session.calls[3][1]["json"]["description"]
+        assert "КП:" in session.calls[3][1]["json"]["description"]
+        assert "test-yougile-offer.pdf" in session.calls[3][1]["json"]["description"]
+        assert 'href="https://yougile.com/user-data/test/request.pdf"' in session.calls[3][1]["json"]["description"]
     finally:
         if pdf_path.exists():
             pdf_path.unlink()
@@ -169,13 +170,14 @@ async def test_attach_drawing_uploads_file_and_posts_chat_message(monkeypatch):
 
         assert full_url == "https://yougile.com/user-data/test/request.pdf"
         assert session.calls[1][1]["json"]["label"] == "Чертёж"
-        assert session.calls[1][1]["json"]["text"] == "Чертёж: test-drawing.png"
+        assert session.calls[1][1]["json"]["text"] == (
+            "Чертёж: test-drawing.png https://yougile.com/user-data/test/request.pdf"
+        )
         assert "test-drawing.png" in session.calls[1][1]["json"]["textHtml"]
-        assert "href=" not in session.calls[1][1]["json"]["textHtml"]
-        assert "https://yougile.com/user-data/test/request.pdf" not in session.calls[1][1]["json"]["textHtml"]
-        assert "Чертёж: test-drawing.png" in session.calls[3][1]["json"]["description"]
-        assert "Чертёж: https://yougile.com/user-data/test/request.pdf" not in session.calls[3][1]["json"]["description"]
-        assert "href=" not in session.calls[3][1]["json"]["description"]
+        assert 'href="https://yougile.com/user-data/test/request.pdf"' in session.calls[1][1]["json"]["textHtml"]
+        assert "Чертёж:" in session.calls[3][1]["json"]["description"]
+        assert "test-drawing.png" in session.calls[3][1]["json"]["description"]
+        assert 'href="https://yougile.com/user-data/test/request.pdf"' in session.calls[3][1]["json"]["description"]
     finally:
         if drawing_path.exists():
             drawing_path.unlink()

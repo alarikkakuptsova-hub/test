@@ -98,11 +98,11 @@ flowchart TD
 - Создаётся карточка продукта.
 - Заголовок карточки:
   - `{object_name} — {product_type}`
-- КП PDF и чертёж, если он есть, загружаются в карточку YouGile.
-- Во вкладку `Описание` дописываются только читаемые строки с названиями документов:
-  - `КП: <filename>`
-  - `Чертёж: <filename>`
-- В `Описание` нельзя сохранять raw URL, HTML-ссылки или скрытые кликабельные ссылки: документы уже находятся в YouGile как файлы карточки.
+- КП PDF и чертёж, если он есть, загружаются через YouGile `upload-file`.
+- Во вкладку `Описание` и в чат карточки дописываются читаемые HTML-ссылки с названиями документов:
+  - `КП: <a href="uploaded_url"><filename></a>`
+  - `Чертёж: <a href="uploaded_url"><filename></a>`
+- Один только текст имени файла считается ошибкой: `upload-file` возвращает URL, но менеджер не видит документ в карточке без ссылки на этот URL.
 - `Ограждения для незадымляемых переходов` размещаются в той же YouGile-колонке, что и балконные ограждения.
 - В Google Sheets при этом сохраняется фактическое название продукта: `Ограждения для незадымляемых переходов`.
 
@@ -165,4 +165,4 @@ flowchart TD
 - 2026-05-12 follow-up: free-form/multiline deterministic parser coverage was added for compact AC-box dimensions and single-length balcony/smoke-passage requests. When required product params are found, intake now confirms or asks missing fields before trying the local LLM fallback.
 - 2026-05-12 LLM guardrail: Ollama fallback timeout is configurable via `OLLAMA_TIMEOUT_SECONDS` and defaults to 300 seconds. If the local model times out or returns an HTTP/JSON error, intake uses deterministic extraction results and continues to confirmation or missing-field questions when possible.
 - 2026-05-13 local check: Ollama is running with `qwen2.5:7b`; a short JSON prompt returned HTTP 200 in about 25 seconds. Full live quality prompts can still exceed 300 seconds on CPU, so covered intake formats must stay deterministic-first. The real multiline AC-box dry-run is covered by `tests/test_intake_logic.py::test_dry_run_freeform_multiline_ac_box_reaches_confirmation_without_ollama`.
-- 2026-05-13: user verified the real Telegram flow for the multiline `Короба кондиционеров` request with compact dimensions (`1000х700х600`). The freshly restarted bot accepted the request successfully on the deterministic path.
+- 2026-05-13: user verified the real Telegram full flow for the multiline `Короба кондиционеров` request with compact dimensions (`1000х700х600`). The freshly restarted bot parsed it on the deterministic path and completed request `55`: Excel, Google Sheets row `96`, and YouGile card `2092dac4-8ea6-490c-a9df-78846ef3e2b4` succeeded. Live inspection then found a YouGile attachment regression: the uploaded КП URL was returned by API, but only the filename was visible in the card. The follow-up fix publishes the uploaded URL as a link on the document name in both chat and description; request `55` was re-published with the fixed link behavior.

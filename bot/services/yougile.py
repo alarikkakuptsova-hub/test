@@ -136,12 +136,15 @@ async def _attach_file_to_task(task_id: str, file_path: str, label: str, descrip
     full_url = str(upload["fullUrl"])
     await _post_chat_message(
         task_id,
-        text=f"{label}: {file.name}",
-        text_html=f"<p>{label}: {file.name}</p>",
+        text=f"{label}: {file.name} {full_url}",
+        text_html=f'<p>{label}: <a href="{full_url}">{file.name}</a></p>',
         label=label,
     )
     try:
-        await _append_description_link(task_id, _build_description_file_note(description_prefix, file.name))
+        await _append_description_link(
+            task_id,
+            _build_description_file_note(description_prefix, file.name, full_url),
+        )
     except Exception:
         logger.exception("Failed to append %s link to YouGile task description", label)
     return full_url
@@ -188,8 +191,8 @@ async def _append_description_link(task_id: str, line: str) -> None:
         await response.json()
 
 
-def _build_description_file_note(label: str, filename: str) -> str:
-    return f"{label}: {filename}"
+def _build_description_file_note(label: str, filename: str, url: str) -> str:
+    return f'{label}: <a href="{url}">{filename}</a>'
 
 
 def _build_drawing_selection_notes(selection: dict[str, Any]) -> list[str]:
