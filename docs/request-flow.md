@@ -49,7 +49,7 @@ flowchart TD
     N --> O[Перед расчётом синхронизировать калькулятор из YouGile]
     O --> P[Excel COM: заполнить калькулятор]
     P --> Q[Если есть PDF-чертёж: первая страница в PNG через PyMuPDF]
-    Q --> R[Вставить чертёж в МЕСТО_ЧЕРТЕЖА]
+    Q --> R[Вставить чертёж в МЕСТО_ЧЕРТЕЖА, если диапазон есть]
     R --> S[Экспортировать КП в PDF]
 
     S --> T[Google Sheets: Объект -> Контрагент -> Продукт]
@@ -166,3 +166,5 @@ flowchart TD
 - 2026-05-12 LLM guardrail: Ollama fallback timeout is configurable via `OLLAMA_TIMEOUT_SECONDS` and defaults to 300 seconds. If the local model times out or returns an HTTP/JSON error, intake uses deterministic extraction results and continues to confirmation or missing-field questions when possible.
 - 2026-05-13 local check: Ollama is running with `qwen2.5:7b`; a short JSON prompt returned HTTP 200 in about 25 seconds. Full live quality prompts can still exceed 300 seconds on CPU, so covered intake formats must stay deterministic-first. The real multiline AC-box dry-run is covered by `tests/test_intake_logic.py::test_dry_run_freeform_multiline_ac_box_reaches_confirmation_without_ollama`.
 - 2026-05-13: user verified the real Telegram full flow for the multiline `Короба кондиционеров` request with compact dimensions (`1000х700х600`). The freshly restarted bot parsed it on the deterministic path and completed request `55`: Excel, Google Sheets row `96`, and YouGile card `2092dac4-8ea6-490c-a9df-78846ef3e2b4` succeeded. Live inspection then found a YouGile attachment regression: the uploaded КП URL was returned by API, but only the filename was visible in the card. The follow-up fix publishes the uploaded URL as a link on the document name in both chat and description; request `55` was re-published with the fixed link behavior.
+- 2026-05-13 manager-level drawing follow-up: request `56` proved that AC-box calculators do not have the Excel named range `МЕСТО_ЧЕРТЕЖА`, but do have a visible placeholder text `место для чертежа` in the КП sheet. Drawing insertion now falls back to that placeholder/merged area, preserves image proportions, centers the drawing with padding, and keeps blank AC-box item rows from repeating the product name. If neither range nor placeholder exists, only then Excel skips in-workbook insertion and still uploads the drawing to YouGile.
+- 2026-05-13 live manager-level drawing test passed for a fresh AC-box request `57`. Confirmed scope: confirmation prompt, drawing upload, Excel КП generation with drawing placeholder fallback, Google Sheets row `102`, YouGile card `92988156-d036-4118-a656-d7ed714b6eb9`, КП upload, drawing upload, and drawing-selection note.

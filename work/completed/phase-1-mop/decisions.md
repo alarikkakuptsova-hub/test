@@ -746,3 +746,17 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 - Structured runtime log: `stage=llm` completed in `16 ms` with all required fields found, followed by successful `excel`, `sheets`, `yougile_card`, and `yougile_pdf` stages.
 - User reported that YouGile showed only the filename, not an attached/reachable file; `tests/test_yougile.py` now requires uploaded URLs to be preserved in chat `textHtml` and task description.
 - Existing request `55` card was repaired by re-running `attach_offer_pdf` against the generated КП PDF after the fix.
+
+## Manager-Level Drawing Retry For AC Boxes (2026-05-13)
+
+**Status:** PASS
+**Commit:** `7ced679`
+**Agent:** user + main agent
+
+**Summary:** A manager-level Telegram test with a JPG drawing reached request `56` and failed at Excel because the AC-box calculator did not expose the named range `МЕСТО_ЧЕРТЕЖА`. The drawing file itself was accepted; the failure was the workbook insertion point. The workbook does have a visible `место для чертежа` placeholder in the КП sheet, so Excel drawing insertion now falls back to that text/merged area. Follow-up visual QA showed the first fallback stretched the drawing and repeated AC-box names in empty item rows; the final fix preserves drawing proportions, centers with padding, and sets empty item names to `-`.
+
+**Verification:**
+- `python -m pytest tests/test_excel_service.py tests/test_intake_logic.py -q` -> `82 passed`, pytest cache warning only.
+- Request `56` was manually re-exported to `data/temp/offer-56-polished-drawing.pdf`; visual render confirmed the drawing appears proportionally in the КП placeholder area and blank item rows no longer repeat the product name.
+- The polished PDF was attached to the existing YouGile card `f820938a-0dab-43fa-87cb-303abea63603` and sent to Telegram as `request-56-polished.pdf`.
+- Fresh live manager-level drawing test passed as request `57`: user confirmed success; runtime logs show successful `excel`, `sheets`, `yougile_card`, `yougile_pdf`, `yougile_drawing`, and `yougile_drawing_selection` stages. Google Sheets row `102`, YouGile card `92988156-d036-4118-a656-d7ed714b6eb9`.

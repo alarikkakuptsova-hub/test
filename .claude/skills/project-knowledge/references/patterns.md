@@ -49,7 +49,7 @@ Use `python scripts/product_orchestrator.py --interview "<display name>"` to sta
 
 Shared product color parsing lives in `bot/products/colors.py` and applies to every product. Common voice names map to RAL codes, for example `белый -> 9003`, `графит -> 7024`, `шоколад -> 8017`, `черный -> 9005`. Unknown color names must be clarified to a RAL code instead of guessed.
 
-Drawing handling is shared for every product. The bot asks whether a drawing exists, accepts image/PDF, uses `.claude/agents/drawing-selector/AGENT.md` to choose the product-relevant page or image, inserts the selected image into Excel named range `МЕСТО_ЧЕРТЕЖА`, and writes attachment references to YouGile Description. Multi-page PDFs require an Ollama vision-capable model for automatic selection; otherwise the manager chooses from previews.
+Drawing handling is shared for every product. The bot asks whether a drawing exists, accepts image/PDF, uses `.claude/agents/drawing-selector/AGENT.md` to choose the product-relevant page or image, inserts the selected image into Excel named range `МЕСТО_ЧЕРТЕЖА` when the calculator has that range, and writes attachment references to YouGile Description. Multi-page PDFs require an Ollama vision-capable model for automatic selection; otherwise the manager chooses from previews.
 
 Confirmed interview rules for `ac_boxes` live in `.claude/skills/project-knowledge/references/ac-boxes-interview.md`. Use that file as the source of truth before implementing коробов кондиционеров behavior.
 
@@ -57,7 +57,7 @@ Confirmed interview rules for `ac_boxes` live in `.claude/skills/project-knowled
 xlwings COM calls are synchronous and blocking. Run them in `asyncio.get_event_loop().run_in_executor(None, ...)` to avoid blocking the bot event loop.
 
 ### Named range `МЕСТО_ЧЕРТЕЖА`
-Each Excel calculator has a named range `МЕСТО_ЧЕРТЕЖА` on the КП sheet. The drawing insertion code always finds the range by name, never by hard-coded cell address.
+Some Excel calculators have a named range `МЕСТО_ЧЕРТЕЖА` on the КП sheet. AC-box calculators instead expose a visible placeholder text `место для чертежа` in a merged КП area. The drawing insertion code first finds the named range, then falls back to that placeholder text/merged area. Drawings must preserve image proportions and be centered with padding. If neither exists, do not fail КП generation: log a warning, skip in-workbook drawing insertion, and keep the YouGile drawing upload path.
 
 ### Google Sheets color encoding
 Cell background colors carry business meaning — never set them arbitrarily:
@@ -169,6 +169,8 @@ Retries must reuse completed external operations:
 - The real multiline AC-box dry-run is protected by `tests/test_intake_logic.py::test_dry_run_freeform_multiline_ac_box_reaches_confirmation_without_ollama`; it must reach `confirm_order` without calling Ollama.
 - 2026-05-13: user verified the freshly restarted real Telegram bot with the multiline AC-box request (`1000х700х600`); request `55` completed Excel, Google Sheets row `96`, and YouGile card `2092dac4-8ea6-490c-a9df-78846ef3e2b4`. The same live check exposed a YouGile document visibility bug: `upload-file` returned a URL, but only the filename appeared in the card. Preserve uploaded URLs as filename links; request `55` was re-published after the fix.
 - Vision-model selection for drawings/images is a separate decision gate; do not mix it with text-intake parser coverage.
+- 2026-05-13 manager-level drawing test found that AC-box calculators lack `МЕСТО_ЧЕРТЕЖА` but contain the placeholder text `место для чертежа`; request `56` failed at Excel before the fallback was added. Follow-up polish fixed stretched drawing placement and repeated AC-box names in empty КП rows. This is covered by `tests/test_excel_service.py::test_insert_drawing_falls_back_to_placeholder_text`, `test_fit_drawing_to_anchor_preserves_aspect_ratio`, and AC-box КП row assertions.
+- 2026-05-13 fresh live manager-level drawing test passed as request `57`: confirmation prompt, drawing upload, Excel with placeholder fallback, Sheets row `102`, YouGile card `92988156-d036-4118-a656-d7ed714b6eb9`, КП upload, drawing upload, and drawing-selection note all completed.
 
 ### User Verification Methods
 

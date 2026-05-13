@@ -1,6 +1,7 @@
 ﻿from __future__ import annotations
 
 import asyncio
+import logging
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -28,6 +29,9 @@ from bot.products.registry import (
     PRODUCT_SMOKE_PASSAGES,
 )
 from bot.services import drawing_selector
+
+logger = logging.getLogger(__name__)
+DRAWING_PLACEHOLDER_TEXT = "место для чертежа"
 
 ORDER_META_CELLS: dict[str, tuple[str, str, str]] = {
     "client_name": ("КП", "B9", "C9"),
@@ -305,6 +309,7 @@ def _fill_ac_boxes_params(workbook: Any, params: dict[str, Any]) -> None:
             sheet.range(cells["facade_thickness"]).value = "0"
         else:
             sheet.range(cells["facade_thickness"]).value = position.facade_thickness
+    _fix_ac_box_kp_empty_names(workbook)
     if split.kp_extra_positions:
         _write_ac_box_extra_kp_rows(workbook, split)
 
@@ -366,6 +371,12 @@ def _ac_box_kp_name(variant: ac_boxes.BoxVariant) -> str:
     if variant == "without_extension":
         return "КОРОБ КОНДИЦИОНЕРА БЕЗ УДЛИНИТЕЛЯ"
     return "КОРОБ КОНДИЦИОНЕРА С УДЛИНИТЕЛЕМ"
+
+
+def _fix_ac_box_kp_empty_names(workbook: Any) -> None:
+    sheet = workbook.sheets["КП"]
+    for row in (28, 29):
+        sheet.range(f"B{row}").value = f'=IF($G${row}<=0, "-", B27)'
 
 
 def _write_order_meta(workbook: Any, product_type: str, order_meta: dict[str, Any]) -> None:
@@ -442,14 +453,77 @@ def _first_row_after_storage_block(sheet: Any, storage_row: int) -> int:
 
 def _insert_drawing(workbook: Any, drawing_path: str) -> None:
     sheet = workbook.sheets["КП"]
-    anchor = sheet.range("МЕСТО_ЧЕРТЕЖА")
+    anchor = _find_drawing_anchor(sheet)
+    if anchor is None:
+        logger.warning("Skipping drawing insertion: workbook has no drawing placeholder")
+        return
+    placement = _fit_drawing_to_anchor(drawing_path, anchor)
     sheet.pictures.add(
         drawing_path,
-        left=anchor.left,
-        top=anchor.top,
-        width=anchor.width,
-        height=anchor.height,
+        left=placement["left"],
+        top=placement["top"],
+        width=placement["width"],
+        height=placement["height"],
     )
+
+
+def _find_drawing_anchor(sheet: Any) -> Any | None:
+    try:
+        return sheet.range("МЕСТО_ЧЕРТЕЖА")
+    except Exception:
+        logger.warning(
+            "Skipping drawing insertion: workbook has no named range 'МЕСТО_ЧЕРТЕЖА'",
+            exc_info=True,
+        )
+
+    used_range = getattr(sheet, "used_range", None)
+    if used_range is None:
+        return None
+
+    max_row = int(used_range.last_cell.row)
+    max_col = int(used_range.last_cell.column)
+    for row in range(1, max_row + 1):
+        for col in range(1, max_col + 1):
+            cell = sheet.range((row, col))
+            value = cell.value
+            if isinstance(value, str) and DRAWING_PLACEHOLDER_TEXT in value.lower():
+                return getattr(cell, "merge_area", cell)
+    return None
+
+
+def _fit_drawing_to_anchor(drawing_path: str, anchor: Any, padding: float = 12.0) -> dict[str, float]:
+    left = float(anchor.left) + padding
+    top = float(anchor.top) + padding
+    max_width = max(float(anchor.width) - padding * 2, 1.0)
+    max_height = max(float(anchor.height) - padding * 2, 1.0)
+    image_size = _drawing_image_size(drawing_path)
+    if image_size is None:
+        return {"left": left, "top": top, "width": max_width, "height": max_height}
+
+    image_width, image_height = image_size
+    if image_width <= 0 or image_height <= 0:
+        return {"left": left, "top": top, "width": max_width, "height": max_height}
+
+    scale = min(max_width / image_width, max_height / image_height)
+    width = image_width * scale
+    height = image_height * scale
+    return {
+        "left": left + (max_width - width) / 2,
+        "top": top + (max_height - height) / 2,
+        "width": width,
+        "height": height,
+    }
+
+
+def _drawing_image_size(drawing_path: str) -> tuple[int, int] | None:
+    try:
+        from PIL import Image
+
+        with Image.open(drawing_path) as image:
+            return image.size
+    except Exception:
+        logger.warning("Could not read drawing image size; using full placeholder area", exc_info=True)
+        return None
 
 
 def _prepare_drawing_asset(drawing_path: str | None) -> tuple[str | None, Path | None]:

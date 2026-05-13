@@ -10,13 +10,41 @@ from bot.services import excel
 class DummyRange:
     def __init__(self):
         self.value = None
+        self.left = 1
+        self.top = 2
+        self.width = 300
+        self.height = 200
+        self.merge_area = self
+
+
+class DummyLastCell:
+    row = 60
+    column = 10
+
+
+class DummyUsedRange:
+    last_cell = DummyLastCell()
+
+
+class DummyPictures:
+    def __init__(self):
+        self.added = []
+
+    def add(self, path, **kwargs):
+        self.added.append((path, kwargs))
 
 
 class DummySheet:
     def __init__(self):
         self.cells = {}
+        self.tuple_cells = {}
+        self.pictures = DummyPictures()
+        self.used_range = DummyUsedRange()
 
     def range(self, cell_name):
+        if isinstance(cell_name, tuple):
+            self.tuple_cells.setdefault(cell_name, DummyRange())
+            return self.tuple_cells[cell_name]
         self.cells.setdefault(cell_name, DummyRange())
         return self.cells[cell_name]
 
@@ -289,6 +317,8 @@ def test_fill_params_uses_ac_box_without_extension_blocks():
     assert boxes["C38"].value == "0"
     assert boxes["C43"].value == "9003"
     assert boxes["C46"].value == "5"
+    assert workbook.sheets["КП"].cells["B28"].value == '=IF($G$28<=0, "-", B27)'
+    assert workbook.sheets["КП"].cells["B29"].value == '=IF($G$29<=0, "-", B27)'
 
 
 def test_fill_params_uses_ac_box_with_extension_blocks():
@@ -497,6 +527,91 @@ def test_prepare_drawing_asset_renders_pdf(monkeypatch):
     assert temp_asset is not None and temp_asset.exists()
     temp_asset.unlink()
     pdf_path.unlink()
+
+
+def test_insert_drawing_falls_back_to_placeholder_text(caplog):
+    class SheetWithoutDrawingRange(DummySheet):
+        def range(self, cell_name):
+            if cell_name == "МЕСТО_ЧЕРТЕЖА":
+                raise RuntimeError("name not found")
+            return super().range(cell_name)
+
+    workbook = DummyWorkbook()
+    workbook.sheets["КП"] = SheetWithoutDrawingRange()
+    placeholder = workbook.sheets["КП"].range((35, 6))
+    placeholder.value = "место для чертежа"
+    placeholder.left = 10
+    placeholder.top = 20
+    placeholder.width = 400
+    placeholder.height = 500
+    placeholder.merge_area = placeholder
+
+    excel._insert_drawing(workbook, "data/temp/drawing.jpg")
+
+    assert workbook.sheets["КП"].pictures.added == [
+        (
+                "data/temp/drawing.jpg",
+                {
+                    "left": 22.0,
+                    "top": 32.0,
+                    "width": 376.0,
+                    "height": 476.0,
+                },
+            )
+        ]
+    assert "МЕСТО_ЧЕРТЕЖА" in caplog.text
+
+
+def test_insert_drawing_skips_when_no_range_or_placeholder(caplog):
+    class SheetWithoutDrawingRange(DummySheet):
+        def range(self, cell_name):
+            if cell_name == "МЕСТО_ЧЕРТЕЖА":
+                raise RuntimeError("name not found")
+            return super().range(cell_name)
+
+    workbook = DummyWorkbook()
+    workbook.sheets["КП"] = SheetWithoutDrawingRange()
+
+    excel._insert_drawing(workbook, "data/temp/drawing.jpg")
+
+    assert workbook.sheets["КП"].pictures.added == []
+    assert "no drawing placeholder" in caplog.text
+
+
+def test_insert_drawing_uses_named_range_when_present():
+    workbook = DummyWorkbook()
+
+    excel._insert_drawing(workbook, "data/temp/drawing.jpg")
+
+    assert workbook.sheets["КП"].pictures.added == [
+        (
+            "data/temp/drawing.jpg",
+            {
+                "left": 13.0,
+                "top": 14.0,
+                "width": 276.0,
+                "height": 176.0,
+            },
+        )
+    ]
+
+
+def test_fit_drawing_to_anchor_preserves_aspect_ratio(monkeypatch):
+    anchor = DummyRange()
+    anchor.left = 10
+    anchor.top = 20
+    anchor.width = 400
+    anchor.height = 300
+    monkeypatch.setattr(excel, "_drawing_image_size", lambda path: (1000, 500))
+
+    placement = excel._fit_drawing_to_anchor("drawing.jpg", anchor, padding=20)
+
+    assert placement == {
+        "left": 30.0,
+        "top": 80.0,
+        "width": 360.0,
+        "height": 180.0,
+    }
 
 
 @pytest.mark.asyncio
