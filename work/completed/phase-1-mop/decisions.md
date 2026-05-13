@@ -764,7 +764,7 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 ## Manager-Level Clarification Parsing (2026-05-13)
 
 **Status:** Fixed locally
-**Commit:** 998aaf9
+**Commit:** 4d33530
 **Agent:** user + main agent
 
 **Summary:** Manager-level clarification testing showed three rough-input gaps: the LLM waiting message showed seconds instead of minutes, lowercase `жк` was not treated as an object marker, and standalone `Артем` was not recognized as a delivery city. The fix is intentionally common across products: `жк`, `жилой комплекс`, and `дом` now introduce `object_name` regardless of case, and known standalone delivery cities normalize through the same deterministic extraction path.
