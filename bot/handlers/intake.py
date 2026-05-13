@@ -360,6 +360,29 @@ def _build_product_choice_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def _resolve_product_choice_text(text: str) -> registry.ProductConfig | None:
+    normalized_text = " ".join(text.casefold().split())
+    if not normalized_text:
+        return None
+    matches: list[tuple[int, registry.ProductConfig]] = []
+    for product in registry.PRODUCTS:
+        candidates = (
+            product.product_id,
+            product.display_name,
+            *product.aliases,
+            *product.historical_names,
+        )
+        for candidate in candidates:
+            normalized_candidate = " ".join(str(candidate).casefold().split())
+            if not normalized_candidate:
+                continue
+            if normalized_text == normalized_candidate or normalized_candidate in normalized_text:
+                matches.append((len(normalized_candidate), product))
+    if not matches:
+        return None
+    return max(matches, key=lambda item: item[0])[1]
+
+
 def _build_resume_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
@@ -1224,7 +1247,7 @@ async def _send_intake_response(message: Message, result: dict[str, Any]) -> Non
         await message.answer("Такой продукт не поддерживается. Администратор уведомлён.")
     elif status == "choose_product":
         await message.answer(
-            "Не уверен, на какой продукт оформить заявку. Выберите продукт:",
+            "Не уверен, на какой продукт оформить заявку. Выберите продукт кнопкой или ответьте текстом/голосом, например: «короба кондиционеров».",
             reply_markup=_build_product_choice_keyboard(),
         )
     elif status == "need_params":
@@ -1300,6 +1323,18 @@ async def on_cancel(message: Message, state: FSMContext) -> None:
 @router.message(IntakeForm.waiting_params, F.text)
 async def on_waiting_param(message: Message, state: FSMContext) -> None:
     await _handle_waiting_param_input(message, state, message.text or "")
+
+
+@router.message(IntakeForm.waiting_product_type, F.text)
+async def on_waiting_product_type_text(message: Message, state: FSMContext) -> None:
+    product = _resolve_product_choice_text(message.text or "")
+    if product is None:
+        await message.answer(
+            "Не понял продукт. Можно нажать кнопку или написать/сказать название продукта, например: «короба кондиционеров».",
+            reply_markup=_build_product_choice_keyboard(),
+        )
+        return
+    await _continue_after_product_choice(message.from_user.id, state, product, message)
 
 
 async def _handle_waiting_param_input(message: Message, state: FSMContext, text: str) -> None:
@@ -1413,20 +1448,17 @@ async def on_resume_new(callback: CallbackQuery, state: FSMContext) -> None:
         await _send_intake_response(callback.message, result)
 
 
-@router.callback_query(IntakeForm.waiting_product_type, F.data.startswith("select_product:"))
-async def on_select_product(callback: CallbackQuery, state: FSMContext) -> None:
-    product_id = callback.data.split(":", 1)[1]
-    try:
-        product = registry.get_product(product_id)
-    except KeyError:
-        await callback.answer("Неизвестный продукт", show_alert=True)
-        return
-    await callback.answer("Принято")
+async def _continue_after_product_choice(
+    manager_id: int,
+    state: FSMContext,
+    product: registry.ProductConfig,
+    message: Message | None,
+) -> None:
     data = await state.get_data()
     source_text = str(data.get("pending_product_text") or "").strip()
     request_id = int(data["request_id"])
-    if callback.message:
-        await callback.message.answer(_llm_processing_text())
+    if message:
+        await message.answer(_llm_processing_text())
     llm_started_at = time.perf_counter()
     try:
         extracted = await llm.extract_params(source_text, product_type=product.display_name)
@@ -1434,7 +1466,7 @@ async def on_select_product(callback: CallbackQuery, state: FSMContext) -> None:
         duration_ms = elapsed_ms(llm_started_at, time.perf_counter())
         log_event(
             request_id=request_id,
-            manager_id=callback.from_user.id,
+            manager_id=manager_id,
             product_id=product.display_name,
             stage="llm",
             result="failed",
@@ -1444,13 +1476,13 @@ async def on_select_product(callback: CallbackQuery, state: FSMContext) -> None:
         logger.exception(
             "LLM extraction after product choice failed for request_id=%s user_id=%s",
             request_id,
-            callback.from_user.id,
+            manager_id,
         )
-        await db.log_failure(callback.from_user.id, request_id, "llm")
+        await db.log_failure(manager_id, request_id, "llm")
         await db.update_request(request_id, "error", error_type="llm", product_type=product.display_name)
-        if callback.message:
+        if message:
             await _send_intake_response(
-                callback.message,
+                message,
                 {
                     "status": "error",
                     "error_type": "llm",
@@ -1462,7 +1494,7 @@ async def on_select_product(callback: CallbackQuery, state: FSMContext) -> None:
     duration_ms = elapsed_ms(llm_started_at, time.perf_counter())
     log_event(
         request_id=request_id,
-        manager_id=callback.from_user.id,
+        manager_id=manager_id,
         product_id=extracted.get("product_type"),
         stage="llm",
         result="success",
@@ -1477,8 +1509,20 @@ async def on_select_product(callback: CallbackQuery, state: FSMContext) -> None:
         drawing_path=data.get("drawing_path"),
         dry_run=bool(data.get("dry_run")),
     )
-    if callback.message:
-        await _send_intake_response(callback.message, result)
+    if message:
+        await _send_intake_response(message, result)
+
+
+@router.callback_query(IntakeForm.waiting_product_type, F.data.startswith("select_product:"))
+async def on_select_product(callback: CallbackQuery, state: FSMContext) -> None:
+    product_id = callback.data.split(":", 1)[1]
+    try:
+        product = registry.get_product(product_id)
+    except KeyError:
+        await callback.answer("Неизвестный продукт", show_alert=True)
+        return
+    await callback.answer("Принято")
+    await _continue_after_product_choice(callback.from_user.id, state, product, callback.message)
 
 
 @router.callback_query(IntakeForm.waiting_confirm, F.data == "confirm_send")
@@ -1858,6 +1902,29 @@ async def on_waiting_param_voice(message: Message, bot: Bot, state: FSMContext) 
         await message.answer(STT_TOO_SHORT_TEXT)
         return
     await _handle_waiting_param_input(message, state, text)
+
+
+@router.message(IntakeForm.waiting_product_type, F.voice)
+async def on_waiting_product_type_voice(message: Message, bot: Bot, state: FSMContext) -> None:
+    file_info = await bot.get_file(message.voice.file_id)
+    with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as tmp:
+        tmp_path = tmp.name
+    await bot.download_file(file_info.file_path, destination=tmp_path)
+    try:
+        text = await stt.transcribe(tmp_path)
+    finally:
+        os.unlink(tmp_path)
+    if len(text) < STT_MIN_LENGTH:
+        await message.answer(STT_TOO_SHORT_TEXT)
+        return
+    product = _resolve_product_choice_text(text)
+    if product is None:
+        await message.answer(
+            "Не понял продукт. Можно нажать кнопку или сказать название продукта ещё раз, например: «короба кондиционеров».",
+            reply_markup=_build_product_choice_keyboard(),
+        )
+        return
+    await _continue_after_product_choice(message.from_user.id, state, product, message)
 
 
 @router.message(IntakeForm.waiting_edit_value, F.voice)

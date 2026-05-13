@@ -242,6 +242,46 @@ async def test_product_choice_reparses_pending_text_with_selected_product(monkey
     assert state.data['quantity'] == 240
 
 
+def test_product_choice_text_resolves_product_alias_without_risky_basket_guess():
+    assert intake._resolve_product_choice_text('это короба кондиционеров').product_id == 'ac_boxes'
+    assert intake._resolve_product_choice_text('балконы').product_id == 'balconies'
+    assert intake._resolve_product_choice_text('корзины') is None
+
+
+@pytest.mark.asyncio
+async def test_product_choice_accepts_text_instead_of_button(monkeypatch):
+    state = DummyState()
+    message = DummyMessage(user_id=9, text='это короба кондиционеров')
+    request_id = await db.create_request(user_id=9)
+    await state.update_data(
+        request_id=request_id,
+        pending_product_text='Кол во корзины 240шт на один дом\n570*630*900',
+    )
+    calls = []
+
+    async def fake_continue(manager_id, state, product, message):
+        calls.append((manager_id, product.product_id, message.text))
+
+    monkeypatch.setattr(intake, '_continue_after_product_choice', fake_continue)
+
+    await intake.on_waiting_product_type_text(message, state)
+
+    assert calls == [(9, 'ac_boxes', 'это короба кондиционеров')]
+    assert message.answers == []
+
+
+@pytest.mark.asyncio
+async def test_product_choice_unknown_text_keeps_buttons():
+    state = DummyState()
+    message = DummyMessage(user_id=9, text='корзины')
+
+    await intake.on_waiting_product_type_text(message, state)
+
+    assert len(message.answers) == 1
+    assert 'Не понял продукт' in message.answers[0][0]
+    assert message.answers[0][1].get('reply_markup') is not None
+
+
 @pytest.mark.asyncio
 async def test_cancel_updates_request_status():
     state = DummyState()
