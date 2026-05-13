@@ -471,10 +471,7 @@ def _find_drawing_anchor(sheet: Any) -> Any | None:
     try:
         return sheet.range("МЕСТО_ЧЕРТЕЖА")
     except Exception:
-        logger.warning(
-            "Skipping drawing insertion: workbook has no named range 'МЕСТО_ЧЕРТЕЖА'",
-            exc_info=True,
-        )
+        logger.debug("Workbook has no named range 'МЕСТО_ЧЕРТЕЖА'; searching placeholder text")
 
     used_range = getattr(sheet, "used_range", None)
     if used_range is None:

@@ -559,7 +559,7 @@ def test_insert_drawing_falls_back_to_placeholder_text(caplog):
                 },
             )
         ]
-    assert "МЕСТО_ЧЕРТЕЖА" in caplog.text
+    assert "no drawing placeholder" not in caplog.text
 
 
 def test_insert_drawing_skips_when_no_range_or_placeholder(caplog):

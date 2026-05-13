@@ -830,12 +830,30 @@ def _extract_labeled_value(source_text: str, labels: tuple[str, ...]) -> str | N
 def _extract_object_name(source_text: str) -> str | None:
     labeled = _extract_labeled_value(source_text, ("объект",))
     if labeled:
-        return labeled
+        return _normalize_object_name(labeled)
 
-    match = re.search(r"(ЖК\s+[A-Za-zА-Яа-яЁё0-9\- ]+)", source_text)
+    match = re.search(r"\b(?:жк|жилой\s+комплекс|дом)\s+([A-Za-zА-Яа-яЁё0-9\- ]+)", source_text, re.IGNORECASE)
     if match:
-        return match.group(1).strip(" .,;")
+        name = match.group(1).strip(" .,;")
+        prefix = match.group(0)[: match.group(0).lower().find(name.lower())].strip()
+        return _normalize_object_name(f"{prefix} {name}")
     return None
+
+
+def _normalize_object_name(value: str) -> str:
+    cleaned = value.strip(" .,;\"'")
+    if not cleaned:
+        return cleaned
+    match = re.match(r"(?i)^(жк|жилой\s+комплекс|дом)\s+(.+)$", cleaned)
+    if not match:
+        return cleaned
+    prefix = match.group(1).casefold()
+    name = match.group(2).strip(" .,;\"'")
+    if prefix == "жк":
+        return f"ЖК {name}"
+    if prefix == "дом":
+        return f"Дом {name}"
+    return f"Жилой комплекс {name}"
 
 
 def normalize_length_to_mm(value: str) -> int | None:
@@ -938,7 +956,7 @@ def _extract_delivery_city(source_text: str) -> str | None:
     labeled = _extract_labeled_value(source_text, ("город поставки", "город"))
     if labeled:
         value = re.sub(r"^(?:поставки|доставки)\s+", "", labeled, flags=re.IGNORECASE)
-        return value.removeprefix("г.").strip(" .,;")
+        return _normalize_delivery_city(value)
 
     inline_city = re.search(
         r"(?:^|[.;\n])\s*(?:город(?:\s+поставки)?|г\.)\s+([A-Za-zА-Яа-яЁё\- ]+)",
@@ -946,11 +964,39 @@ def _extract_delivery_city(source_text: str) -> str | None:
         re.IGNORECASE,
     )
     if inline_city:
-        return inline_city.group(1).strip(" .,;")
+        return _normalize_delivery_city(inline_city.group(1))
 
     inline = re.search(r"\bг\.\s*([A-Za-zА-Яа-яЁё\- ]+)", source_text)
     if inline:
-        return inline.group(1).strip(" .,;")
+        return _normalize_delivery_city(inline.group(1))
+    standalone = _extract_standalone_delivery_city(source_text)
+    if standalone:
+        return standalone
+    return None
+
+
+KNOWN_DELIVERY_CITIES = {
+    "артем": "Артём",
+    "артём": "Артём",
+    "владивосток": "Владивосток",
+    "хабаровск": "Хабаровск",
+    "иркутск": "Иркутск",
+}
+
+
+def _normalize_delivery_city(value: str) -> str:
+    cleaned = value.removeprefix("г.").strip(" .,;\"'")
+    return KNOWN_DELIVERY_CITIES.get(cleaned.casefold().replace("ё", "е"), cleaned)
+
+
+def _extract_standalone_delivery_city(source_text: str) -> str | None:
+    for raw_line in source_text.splitlines():
+        line = raw_line.strip(" .,;\"'")
+        if not line:
+            continue
+        normalized = KNOWN_DELIVERY_CITIES.get(line.casefold().replace("ё", "е"))
+        if normalized:
+            return normalized
     return None
 
 

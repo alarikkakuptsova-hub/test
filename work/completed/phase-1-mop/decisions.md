@@ -760,3 +760,14 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 - Request `56` was manually re-exported to `data/temp/offer-56-polished-drawing.pdf`; visual render confirmed the drawing appears proportionally in the КП placeholder area and blank item rows no longer repeat the product name.
 - The polished PDF was attached to the existing YouGile card `f820938a-0dab-43fa-87cb-303abea63603` and sent to Telegram as `request-56-polished.pdf`.
 - Fresh live manager-level drawing test passed as request `57`: user confirmed success; runtime logs show successful `excel`, `sheets`, `yougile_card`, `yougile_pdf`, `yougile_drawing`, and `yougile_drawing_selection` stages. Google Sheets row `102`, YouGile card `92988156-d036-4118-a656-d7ed714b6eb9`.
+
+## Manager-Level Clarification Parsing (2026-05-13)
+
+**Status:** Fixed locally
+**Commit:** pending
+**Agent:** user + main agent
+
+**Summary:** Manager-level clarification testing showed three rough-input gaps: the LLM waiting message showed seconds instead of minutes, lowercase `жк` was not treated as an object marker, and standalone `Артем` was not recognized as a delivery city. The fix is intentionally common across products: `жк`, `жилой комплекс`, and `дом` now introduce `object_name` regardless of case, and known standalone delivery cities normalize through the same deterministic extraction path.
+
+**Verification:**
+- `python -m pytest tests/test_llm_mapping.py tests/test_intake_logic.py tests/test_excel_service.py -q` -> `125 passed`, pytest cache warning only.

@@ -765,6 +765,24 @@ async def test_answer_missing_param_accepts_grouped_reply():
 
 
 @pytest.mark.asyncio
+async def test_answer_missing_param_accepts_lowercase_object_and_standalone_city():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        missing=['object_name', 'delivery_city'],
+        params={'длина': '2000'},
+        retry_counts={},
+    )
+
+    result = await intake.answer_missing_param(state, 'жк Валентинка\nАртем')
+    data = await state.get_data()
+
+    assert result['status'] == 'ready'
+    assert data['object_name'] == 'ЖК Валентинка'
+    assert data['delivery_city'] == 'Артём'
+
+
+@pytest.mark.asyncio
 async def test_answer_missing_param_accepts_contextual_city_reply():
     state = DummyState()
     await state.update_data(
@@ -850,6 +868,16 @@ def test_llm_processing_text_mentions_queue_when_busy(monkeypatch):
 
     assert "вы следующий" in text
     assert "~5 мин" in text
+
+
+def test_llm_processing_text_uses_minutes_for_default_timeout(monkeypatch):
+    status = type("Status", (), {"state": "idle", "estimate_minutes": 0})()
+    monkeypatch.setattr(intake.stt_llm_queue, "status_for_next_job", lambda: status)
+
+    text = intake._llm_processing_text()
+
+    assert "до 5 мин" in text
+    assert "сек" not in text
 
 
 def test_should_confirm_policy_table():

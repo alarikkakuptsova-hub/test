@@ -495,6 +495,45 @@ async def test_extract_params_falls_back_to_pre_result_when_ollama_times_out(mon
     assert isinstance(result.get("extracted_fields"), dict)
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Балконы. жк Валентинка. ООО Фасад. 2 шт. 20.05.2026. г. Владивосток.", "ЖК Валентинка"),
+        (
+            "Балконы. жилой комплекс Валентинка. ООО Фасад. 2 шт. 20.05.2026. г. Владивосток.",
+            "Жилой комплекс Валентинка",
+        ),
+        ("Балконы. дом Валентинка. ООО Фасад. 2 шт. 20.05.2026. г. Владивосток.", "Дом Валентинка"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_extract_params_understands_common_object_words_for_all_products(monkeypatch, text, expected):
+    monkeypatch.setattr(
+        llm,
+        "_call_ollama",
+        lambda text, product_type=None: (_ for _ in ()).throw(asyncio.TimeoutError),
+    )
+
+    result = await llm.extract_params(text)
+
+    assert result["product_type"] == llm.PRODUCT_BALCONIES
+    assert result["object_name"] == expected
+
+
+@pytest.mark.asyncio
+async def test_extract_params_accepts_standalone_known_delivery_city(monkeypatch):
+    monkeypatch.setattr(
+        llm,
+        "_call_ollama",
+        lambda text, product_type=None: (_ for _ in ()).throw(asyncio.TimeoutError),
+    )
+
+    result = await llm.extract_params("Балконы\nжк Валентинка\nООО Фасад\n2 шт\n20.05.2026\nАртем")
+
+    assert result["object_name"] == "ЖК Валентинка"
+    assert result["delivery_city"] == "Артём"
+
+
 @pytest.mark.asyncio
 async def test_extract_params_marks_llm_invalid_delivery_date(monkeypatch):
     monkeypatch.setattr(

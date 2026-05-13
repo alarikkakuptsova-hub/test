@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import tempfile
 import time
@@ -38,7 +39,10 @@ DEFAULTS_SEPARATOR_TEXT = "Изменить значения"
 CALCULATING_TEXT = "Рассчитываю, подождите..."
 STT_TOO_SHORT_TEXT = "Не расслышал, повторите или напишите текстом."
 STT_MIN_LENGTH = 10
-LLM_PROCESSING_TEXT = f"⏳ Обрабатываю Ваш запрос. На размышление потрачу до {llm.OLLAMA_TIMEOUT} сек."
+LLM_TIMEOUT_MINUTES = max(1, math.ceil(llm.OLLAMA_TIMEOUT / 60))
+LLM_PROCESSING_TEXT = (
+    f"⏳ Обрабатываю Ваш запрос. На размышление потрачу до {LLM_TIMEOUT_MINUTES} мин."
+)
 PARAM_QUESTION: dict[str, str] = {
     "object_name": "Для какого объекта расчёт? Укажите название ЖК или объекта.",
     "quantity": "Укажите количество изделий.",

@@ -171,6 +171,7 @@ Retries must reuse completed external operations:
 - Vision-model selection for drawings/images is a separate decision gate; do not mix it with text-intake parser coverage.
 - 2026-05-13 manager-level drawing test found that AC-box calculators lack `МЕСТО_ЧЕРТЕЖА` but contain the placeholder text `место для чертежа`; request `56` failed at Excel before the fallback was added. Follow-up polish fixed stretched drawing placement and repeated AC-box names in empty КП rows. This is covered by `tests/test_excel_service.py::test_insert_drawing_falls_back_to_placeholder_text`, `test_fit_drawing_to_anchor_preserves_aspect_ratio`, and AC-box КП row assertions.
 - 2026-05-13 fresh live manager-level drawing test passed as request `57`: confirmation prompt, drawing upload, Excel with placeholder fallback, Sheets row `102`, YouGile card `92988156-d036-4118-a656-d7ed714b6eb9`, КП upload, drawing upload, and drawing-selection note all completed.
+- Common object parsing applies to every product: `жк`, `ЖК`, `жилой комплекс`, and `дом` introduce `object_name` regardless of case. Known delivery cities may be standalone clarification lines; currently `Артем`/`Артём` normalize to `Артём` along with existing city patterns.
 
 ### User Verification Methods
 
