@@ -24,7 +24,7 @@ from aiogram.types import (
 
 from bot import db
 from bot.config import config
-from bot.locks import stt_llm_queue
+from bot.locks import intake_start_lock, stt_llm_queue
 from bot.products import intake_rules, registry
 from bot.services import contacts, drawing_selector, excel, llm, sheets, stt, yougile
 from bot.services.reporting import parse_date_str
@@ -2080,8 +2080,14 @@ async def on_document(message: Message, bot: Bot, state: FSMContext) -> None:
 
 @router.message(F.text & ~F.text.startswith("/"), StateFilter(None))
 async def on_text(message: Message, state: FSMContext) -> None:
-    await state.set_state(IntakeForm.waiting_intake_collect)
-    await _append_intake_text_part(state, message.text or "")
+    user_id = message.from_user.id
+    async with intake_start_lock(user_id):
+        current = await state.get_state()
+        if current is not None:
+            await _append_intake_text_part(state, message.text or "")
+            return
+        await state.set_state(IntakeForm.waiting_intake_collect)
+        await _append_intake_text_part(state, message.text or "")
     if not await _wait_for_stable_intake_text(state):
         return
     data = await state.get_data()

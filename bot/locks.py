@@ -75,3 +75,11 @@ class JobQueue:
 stt_llm_queue = JobQueue()
 stt_llm_lock = stt_llm_queue.lock
 excel_lock = asyncio.Lock()
+
+_intake_start_locks: dict[int, asyncio.Lock] = {}
+
+
+def intake_start_lock(user_id: int) -> asyncio.Lock:
+    if user_id not in _intake_start_locks:
+        _intake_start_locks[user_id] = asyncio.Lock()
+    return _intake_start_locks[user_id]

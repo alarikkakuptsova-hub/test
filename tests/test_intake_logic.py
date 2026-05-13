@@ -22,6 +22,9 @@ class DummyState:
     async def get_data(self):
         return dict(self.data)
 
+    async def get_state(self):
+        return self.state
+
     async def set_state(self, value):
         self.state = value
 
