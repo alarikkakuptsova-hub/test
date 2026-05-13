@@ -600,6 +600,10 @@ def _should_skip_ollama(source_text: str, pre_result: dict[str, Any]) -> bool:
         pre_result.get("product_type") == PRODUCT_AC_BOXES and params.get("positions")
     ):
         return True
+    if pre_result.get("product_type") == PRODUCT_AC_BOXES and all(
+        params.get(name) for name in ("ширина", "высота", "глубина")
+    ):
+        return True
 
     labeled_markers = (
         "тип продукта:",

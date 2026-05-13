@@ -90,6 +90,10 @@ Deterministic extraction runs before LLM and returns `ExtractedField` values wit
 
 `extract_params()` returns a dict that includes an `extracted_fields` key — a `dict[str, ExtractedField]` carrying per-field source/validated/reason for the policy table. Callers outside the extraction pipeline do not need to read it; `start_intake_flow()` consumes it automatically.
 
+Text intake buffers consecutive manager messages for a short window before parsing. Treat forwarded client fragments from the same manager as one request, then run resume/product detection on the combined text.
+
+If deterministic/LLM extraction cannot identify a product, do not reject the request immediately. Store the collected text in FSM, show product-choice buttons from `ProductConfig`, and after the manager chooses a product re-run extraction with that product as forced context. Ambiguous adjacent-category words such as `корзина`/`корзины` should use this button flow instead of being silently mapped to AC boxes.
+
 `should_confirm(field, field_name, product_config)` decides what to do with each extracted field:
 - `validated=False` or `reason in {ambiguous, conflict, invalid_format}` → field is added to `missing` even if it has a value; manager is re-asked.
 - `source=llm`, `validated=True`, and `field_name in product_config.critical_fields` → field is collected into FSM state key `llm_critical_fields` and rendered with `(авт.)` in the order confirmation summary so the manager can spot-check it before sending.

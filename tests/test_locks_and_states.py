@@ -45,6 +45,7 @@ async def test_job_queue_reports_queued_state_while_processing():
 
 def test_intake_form_states_declared():
     states = {
+        IntakeForm.waiting_intake_collect.state,
         IntakeForm.waiting_product_type.state,
         IntakeForm.waiting_params.state,
         IntakeForm.waiting_resume_confirm.state,
@@ -61,6 +62,7 @@ def test_intake_form_states_declared():
     }
 
     assert states == {
+        "IntakeForm:waiting_intake_collect",
         "IntakeForm:waiting_product_type",
         "IntakeForm:waiting_params",
         "IntakeForm:waiting_resume_confirm",

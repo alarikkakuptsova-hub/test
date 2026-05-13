@@ -5,6 +5,7 @@ import math
 import os
 import tempfile
 import time
+import asyncio
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,7 @@ DEFAULTS_SEPARATOR_TEXT = "Изменить значения"
 CALCULATING_TEXT = "Рассчитываю, подождите..."
 STT_TOO_SHORT_TEXT = "Не расслышал, повторите или напишите текстом."
 STT_MIN_LENGTH = 10
+TEXT_INTAKE_COLLECT_SECONDS = 2.0
 LLM_TIMEOUT_MINUTES = max(1, math.ceil(llm.OLLAMA_TIMEOUT / 60))
 LLM_PROCESSING_TEXT = (
     f"⏳ Обрабатываю Ваш запрос. На размышление потрачу до {LLM_TIMEOUT_MINUTES} мин."
@@ -349,6 +351,15 @@ def _build_drawing_decision_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def _build_product_choice_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=product.display_name, callback_data=f"select_product:{product.product_id}")]
+            for product in registry.PRODUCTS
+        ]
+    )
+
+
 def _build_resume_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
@@ -589,9 +600,32 @@ async def start_intake_flow(
     )
 
     if extracted["product_type"] is None:
-        await db.update_request(request_id, "completed", product_type=None)
-        return {"status": "nonstandard", "request_id": request_id, "source_text": text}
+        await state.update_data(
+            request_id=request_id,
+            pending_product_text=text,
+            drawing_path=drawing_path,
+            dry_run=dry_run,
+            state_updated_at=time.time(),
+        )
+        await state.set_state(IntakeForm.waiting_product_type)
+        return {"status": "choose_product", "request_id": request_id, "source_text": text}
 
+    return await _store_extracted_intake_result(
+        state,
+        request_id=request_id,
+        extracted=extracted,
+        drawing_path=drawing_path,
+        dry_run=dry_run,
+    )
+
+
+async def _store_extracted_intake_result(
+    state: FSMContext,
+    request_id: int,
+    extracted: dict[str, Any],
+    drawing_path: str | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
     missing = list(extracted["missing"])
     for required_field in ("object_name", "quantity", "client_name", "delivery_date", "delivery_city"):
         if not extracted.get(required_field):
@@ -1188,6 +1222,11 @@ async def _send_intake_response(message: Message, result: dict[str, Any]) -> Non
             f"Текст: {result.get('source_text', '(не передан)')}",
         )
         await message.answer("Такой продукт не поддерживается. Администратор уведомлён.")
+    elif status == "choose_product":
+        await message.answer(
+            "Не уверен, на какой продукт оформить заявку. Выберите продукт:",
+            reply_markup=_build_product_choice_keyboard(),
+        )
     elif status == "need_params":
         missing = result.get("missing", [])
         if missing:
@@ -1298,6 +1337,29 @@ async def _offer_resume_if_needed(message: Message, state: FSMContext, pending_t
     return True
 
 
+async def _append_intake_text_part(state: FSMContext, text: str) -> None:
+    data = await state.get_data()
+    parts = list(data.get("intake_text_parts") or [])
+    if text.strip():
+        parts.append(text.strip())
+    await state.update_data(
+        intake_text_parts=parts,
+        intake_collect_updated_at=time.monotonic(),
+        state_updated_at=time.time(),
+    )
+
+
+async def _wait_for_stable_intake_text(state: FSMContext) -> bool:
+    while True:
+        data = await state.get_data()
+        updated_at = float(data.get("intake_collect_updated_at") or 0)
+        elapsed = time.monotonic() - updated_at
+        remaining = TEXT_INTAKE_COLLECT_SECONDS - elapsed
+        if remaining <= 0:
+            return True
+        await asyncio.sleep(remaining)
+
+
 @router.callback_query(IntakeForm.waiting_defaults_confirm, F.data == "defaults_keep")
 async def on_defaults_keep(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer("Принято")
@@ -1346,6 +1408,74 @@ async def on_resume_new(callback: CallbackQuery, state: FSMContext) -> None:
         pending_text,
         state,
         notify=_make_notify(callback.message),
+    )
+    if callback.message:
+        await _send_intake_response(callback.message, result)
+
+
+@router.callback_query(IntakeForm.waiting_product_type, F.data.startswith("select_product:"))
+async def on_select_product(callback: CallbackQuery, state: FSMContext) -> None:
+    product_id = callback.data.split(":", 1)[1]
+    try:
+        product = registry.get_product(product_id)
+    except KeyError:
+        await callback.answer("Неизвестный продукт", show_alert=True)
+        return
+    await callback.answer("Принято")
+    data = await state.get_data()
+    source_text = str(data.get("pending_product_text") or "").strip()
+    request_id = int(data["request_id"])
+    if callback.message:
+        await callback.message.answer(_llm_processing_text())
+    llm_started_at = time.perf_counter()
+    try:
+        extracted = await llm.extract_params(source_text, product_type=product.display_name)
+    except Exception:
+        duration_ms = elapsed_ms(llm_started_at, time.perf_counter())
+        log_event(
+            request_id=request_id,
+            manager_id=callback.from_user.id,
+            product_id=product.display_name,
+            stage="llm",
+            result="failed",
+            duration_ms=duration_ms,
+            error_type="llm",
+        )
+        logger.exception(
+            "LLM extraction after product choice failed for request_id=%s user_id=%s",
+            request_id,
+            callback.from_user.id,
+        )
+        await db.log_failure(callback.from_user.id, request_id, "llm")
+        await db.update_request(request_id, "error", error_type="llm", product_type=product.display_name)
+        if callback.message:
+            await _send_intake_response(
+                callback.message,
+                {
+                    "status": "error",
+                    "error_type": "llm",
+                    "request_id": request_id,
+                    "retry_action": RETRY_BUTTON_TEXT,
+                },
+            )
+        return
+    duration_ms = elapsed_ms(llm_started_at, time.perf_counter())
+    log_event(
+        request_id=request_id,
+        manager_id=callback.from_user.id,
+        product_id=extracted.get("product_type"),
+        stage="llm",
+        result="success",
+        duration_ms=duration_ms,
+        fields_found=_fields_found(extracted),
+        fields_missing=list(extracted.get("missing") or []),
+    )
+    result = await _store_extracted_intake_result(
+        state,
+        request_id=request_id,
+        extracted=extracted,
+        drawing_path=data.get("drawing_path"),
+        dry_run=bool(data.get("dry_run")),
     )
     if callback.message:
         await _send_intake_response(callback.message, result)
@@ -1787,16 +1917,28 @@ async def on_document(message: Message, bot: Bot, state: FSMContext) -> None:
 
 @router.message(F.text & ~F.text.startswith("/"), StateFilter(None))
 async def on_text(message: Message, state: FSMContext) -> None:
-    if await _offer_resume_if_needed(message, state, message.text or ""):
+    await state.set_state(IntakeForm.waiting_intake_collect)
+    await _append_intake_text_part(state, message.text or "")
+    if not await _wait_for_stable_intake_text(state):
+        return
+    data = await state.get_data()
+    combined_text = "\n".join(str(part) for part in data.get("intake_text_parts") or []).strip()
+    await state.update_data(intake_text_parts=[], intake_collect_updated_at=None)
+    if await _offer_resume_if_needed(message, state, combined_text):
         return
     await message.answer(_llm_processing_text())
     result = await start_intake_flow(
         message.from_user.id,
-        message.text or "",
+        combined_text,
         state,
         notify=_make_notify(message),
     )
     await _send_intake_response(message, result)
+
+
+@router.message(IntakeForm.waiting_intake_collect, F.text & ~F.text.startswith("/"))
+async def on_collecting_intake_text(message: Message, state: FSMContext) -> None:
+    await _append_intake_text_part(state, message.text or "")
 
 
 @router.callback_query(IntakeForm.waiting_cancel_confirm, F.data == "cancel_confirm_yes")

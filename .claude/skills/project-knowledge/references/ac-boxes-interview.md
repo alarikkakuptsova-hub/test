@@ -50,6 +50,7 @@ These rules apply to every product, not only `ac_boxes`.
    - `экран для кондиционера`
    - `решетка для кондиционера`
    - `панель для кондиционера`
+   These terms should trigger the generic product-choice button flow when no stronger product alias is present; do not silently map them to `ac_boxes`.
 
 ## Intake And FSM Rules
 

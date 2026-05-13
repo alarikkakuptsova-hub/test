@@ -535,6 +535,28 @@ async def test_extract_params_accepts_standalone_known_delivery_city(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_extract_params_uses_selected_product_for_forwarded_basket_followup_without_ollama(monkeypatch):
+    monkeypatch.setattr(
+        llm,
+        "_call_ollama",
+        lambda text, product_type=None: (_ for _ in ()).throw(AssertionError("Ollama should not be called")),
+    )
+
+    result = await llm.extract_params(
+        "Кол во корзины 240шт на один дом\n570*630*900",
+        product_type=llm.PRODUCT_AC_BOXES,
+    )
+
+    assert result["product_type"] == llm.PRODUCT_AC_BOXES
+    assert result["quantity"] == 240
+    assert result["params"]["ширина"] == "570"
+    assert result["params"]["высота"] == "630"
+    assert result["params"]["глубина"] == "900"
+    assert "цвет" in result["missing"]
+    assert "тип_короба" in result["missing"]
+
+
+@pytest.mark.asyncio
 async def test_extract_params_marks_llm_invalid_delivery_date(monkeypatch):
     monkeypatch.setattr(
         llm,

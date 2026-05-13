@@ -1,4 +1,5 @@
-﻿from pathlib import Path
+﻿import asyncio
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -185,7 +186,60 @@ async def test_unknown_product(monkeypatch):
 
     result = await intake.start_intake_flow(1, 'нестандартный', state)
 
-    assert result['status'] == 'nonstandard'
+    assert result['status'] == 'choose_product'
+    assert result['source_text'] == 'нестандартный'
+    assert state.state == IntakeForm.waiting_product_type
+    assert state.data['pending_product_text'] == 'нестандартный'
+
+
+@pytest.mark.asyncio
+async def test_product_choice_reparses_pending_text_with_selected_product(monkeypatch):
+    state = DummyState()
+    message = DummyMessage(user_id=9)
+    request_id = await db.create_request(user_id=9)
+    await state.update_data(
+        request_id=request_id,
+        pending_product_text='Кол во корзины 240шт на один дом\n570*630*900',
+    )
+    calls = []
+
+    async def fake_extract(text, product_type=None):
+        calls.append((text, product_type))
+        return {
+            'product_type': product_type,
+            'params': {'ширина': '570', 'высота': '630', 'глубина': '900'},
+            'missing': [],
+            'client_name': None,
+            'client_phone': None,
+            'object_name': 'Дом Валентинка',
+            'quantity': 240,
+            'delivery_date': None,
+            'delivery_city': None,
+        }
+
+    monkeypatch.setattr(intake.llm, 'extract_params', fake_extract)
+    monkeypatch.setattr(intake, '_llm_processing_text', lambda: 'думаю до 5 мин')
+
+    callback = DummyCallback(
+        'select_product:ac_boxes',
+        message=message,
+        user_id=9,
+    )
+
+    await intake.on_select_product(callback, state)
+
+    assert callback.answers == [('Принято', {})]
+    assert calls == [
+        (
+            'Кол во корзины 240шт на один дом\n570*630*900',
+            intake.llm.PRODUCT_AC_BOXES,
+        )
+    ]
+    assert message.answers[0][0] == 'думаю до 5 мин'
+    assert message.answers[1][0].startswith('Для коробов кондиционеров выберите тип расчёта')
+    assert state.state == IntakeForm.waiting_params
+    assert state.data['params'] == {'ширина': '570', 'высота': '630', 'глубина': '900'}
+    assert state.data['quantity'] == 240
 
 
 @pytest.mark.asyncio
@@ -878,6 +932,35 @@ def test_llm_processing_text_uses_minutes_for_default_timeout(monkeypatch):
 
     assert "до 5 мин" in text
     assert "сек" not in text
+
+
+@pytest.mark.asyncio
+async def test_on_text_collects_consecutive_manager_messages(monkeypatch):
+    state = DummyState()
+    first = DummyMessage(user_id=9, text="Код во корзины 240шт на один дом")
+    second = DummyMessage(user_id=9, text="570*630*900")
+    calls = []
+
+    monkeypatch.setattr(intake, "TEXT_INTAKE_COLLECT_SECONDS", 0.01)
+    monkeypatch.setattr(intake, "_offer_resume_if_needed", lambda *args: _async_value(False))
+
+    async def fake_start(user_id, text, state, **kwargs):
+        calls.append((user_id, text))
+        return {"status": "captured"}
+
+    async def fake_send(message, result):
+        message.answers.append((f"status:{result['status']}", {}))
+
+    monkeypatch.setattr(intake, "start_intake_flow", fake_start)
+    monkeypatch.setattr(intake, "_send_intake_response", fake_send)
+
+    task = asyncio.create_task(intake.on_text(first, state))
+    await asyncio.sleep(0)
+    await intake.on_collecting_intake_text(second, state)
+    await task
+
+    assert calls == [(9, "Код во корзины 240шт на один дом\n570*630*900")]
+    assert first.answers[-1][0] == "status:captured"
 
 
 def test_should_confirm_policy_table():

@@ -771,3 +771,14 @@ Quality gate system added: PostToolUse hook in `.claude/settings.json` (code-rev
 
 **Verification:**
 - `python -m pytest tests/test_llm_mapping.py tests/test_intake_logic.py tests/test_excel_service.py -q` -> `125 passed`, pytest cache warning only.
+
+## Manager-Level Forwarded Text And Product Choice (2026-05-13)
+
+**Status:** Fixed locally
+**Commit:** pending
+**Agent:** user + main agent
+
+**Summary:** Real manager testing showed that a forwarded client request can arrive as two consecutive text messages from the same manager, for example `Кол во корзины 240шт на один дом` followed by `570*630*900`. Intake now buffers consecutive text messages briefly and parses the combined text as one request. Ambiguous product terms such as `корзины` are not auto-mapped to AC boxes; the bot asks the manager to choose the product with buttons and then re-runs extraction with the selected product context. For AC boxes, deterministic extraction skips Ollama when width/height/depth are already present and asks for the remaining missing fields.
+
+**Verification:**
+- `python -m pytest tests/test_intake_logic.py tests/test_locks_and_states.py tests/test_llm_mapping.py -q` -> `106 passed`, pytest cache warning only.

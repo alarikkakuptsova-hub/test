@@ -2,6 +2,7 @@ from aiogram.fsm.state import State, StatesGroup
 
 
 class IntakeForm(StatesGroup):
+    waiting_intake_collect = State()
     waiting_product_type = State()
     waiting_params = State()
     waiting_resume_confirm = State()
