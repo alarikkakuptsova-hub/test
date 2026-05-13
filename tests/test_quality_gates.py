@@ -20,6 +20,7 @@ def test_pre_deploy_qa_runs_llm_quality_before_full_suite(monkeypatch):
 
     assert result == 0
     assert commands == [
+        [pre_deploy_qa.sys.executable, "scripts/skill_contract_qa.py"],
         [pre_deploy_qa.sys.executable, "scripts/llm_quality.py"],
         [pre_deploy_qa.sys.executable, "-m", "pytest", "tests"],
     ]
@@ -30,7 +31,8 @@ def test_pre_deploy_qa_stops_when_llm_quality_fails(monkeypatch):
 
     def fake_run(command, cwd=None):
         commands.append(list(command))
-        return type("Completed", (), {"returncode": 7})()
+        return_code = 7 if command[1] == "scripts/llm_quality.py" else 0
+        return type("Completed", (), {"returncode": return_code})()
 
     monkeypatch.setattr(pre_deploy_qa.subprocess, "run", fake_run)
     monkeypatch.setattr(pre_deploy_qa, "check_documentation_freshness", lambda: [])
@@ -38,7 +40,26 @@ def test_pre_deploy_qa_stops_when_llm_quality_fails(monkeypatch):
     result = pre_deploy_qa.main()
 
     assert result == 7
-    assert commands == [[pre_deploy_qa.sys.executable, "scripts/llm_quality.py"]]
+    assert commands == [
+        [pre_deploy_qa.sys.executable, "scripts/skill_contract_qa.py"],
+        [pre_deploy_qa.sys.executable, "scripts/llm_quality.py"],
+    ]
+
+
+def test_pre_deploy_qa_stops_when_skill_contract_qa_fails(monkeypatch):
+    commands: list[list[str]] = []
+
+    def fake_run(command, cwd=None):
+        commands.append(list(command))
+        return type("Completed", (), {"returncode": 8})()
+
+    monkeypatch.setattr(pre_deploy_qa.subprocess, "run", fake_run)
+    monkeypatch.setattr(pre_deploy_qa, "check_documentation_freshness", lambda: [])
+
+    result = pre_deploy_qa.main()
+
+    assert result == 8
+    assert commands == [[pre_deploy_qa.sys.executable, "scripts/skill_contract_qa.py"]]
 
 
 def test_pre_deploy_qa_stops_when_documentation_is_stale(monkeypatch, capsys):

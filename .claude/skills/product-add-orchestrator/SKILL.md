@@ -5,6 +5,8 @@ description: Orchestrate adding or changing calculator products through the proj
 
 # Product Add Orchestrator
 
+## Short Description
+
 Use this skill to add or change products without hand-written drift across the bot.
 It combines the useful parts of four reviewed orchestration playbooks:
 
@@ -24,6 +26,14 @@ approval/input gate is reached: missing business facts, explicit confirmation,
 credentials/access, external model/tool choice, real external side effects, or
 risk of roadmap deviation.
 
+## When To Use
+
+- Adding or changing calculator products.
+- Changing ProductConfig, product aliases, fixtures, calculator variants, or
+  product extraction behavior.
+- Running `/add-product` orchestration or product-readiness checks.
+- Deciding which product QA gates and agents must run before acceptance.
+
 ## Mission
 
 Turn product onboarding into a controlled pipeline:
@@ -31,6 +41,28 @@ Turn product onboarding into a controlled pipeline:
 `Intake spec -> ProductConfig draft -> fixture/test generation -> QA gates -> docs checklist -> human confirmation -> apply`
 
 The orchestrator routes and verifies. It must not invent product business rules. Product rules come from the requester, existing calculators, project docs, or explicit confirmation.
+
+At task start, read `.claude/skills/INDEX.md` before reading full skill bodies.
+Select candidate skills from the index card fields, then open the full
+`SKILL.md` only for selected available skills. A task is complete only after
+the orchestrator checks the selected skills' acceptance criteria.
+
+## Inputs
+
+- Product display name or product spec.
+- Confirmed business facts and unresolved product questions.
+- Phase backlog items from `work/backlog.md` when starting a new phase.
+- Calculator file names, variants, and Excel cell mappings.
+- Product aliases, historical names, and sample manager requests.
+- Existing registry, fixtures, extraction tests, and project references.
+
+## Outputs
+
+- ProductConfig-ready contract or blocker report.
+- Scoped changed files list.
+- Verification evidence from scaffold, product, LLM, and pre-deploy gates.
+- Selected skills and acceptance result.
+- Unresolved business questions or confirmation requests.
 
 ## Roles
 
@@ -42,6 +74,10 @@ The orchestrator routes and verifies. It must not invent product business rules.
 - **Product alias researcher:** runs when aliases are unknown or explicitly
   requested; follows `.claude/agents/product-alias-researcher/AGENT.md` and
   returns web-supported alias candidates to the interview.
+- **Faraday:** may serve as the alias/product wording researcher instead of
+  `product-alias-researcher` when the requester explicitly asks for Faraday or
+  when product wording needs a broader external research pass. Faraday informs
+  the orchestrator; it does not edit code or approve business rules.
 - **Drawing selector:** required for every product when the manager says a
   drawing exists; follows `.claude/agents/drawing-selector/AGENT.md`, uses an
   Ollama vision-capable model when available, and falls back to manager page
@@ -63,6 +99,20 @@ Only move forward when the previous state has artifacts:
 - `Verify`: command outputs from quality gates.
 - `Review`: reviewer findings or explicit "no findings".
 - `Awaiting confirmation`: exact diff summary and risk notes before applying user-visible/product-rule changes.
+
+Track the orchestrator acceptance result separately:
+
+- `needs_rework`: executor output exists, but selected skill acceptance
+  criteria or verification evidence failed.
+- `blocked`: required input, business rule, credential, file, calculator, or
+  environmental dependency is missing and the orchestrator cannot proceed.
+- `manual_required`: technical work is complete enough to hand off, but a
+  human action or product/business decision is required before acceptance.
+- `accepted`: all selected skill acceptance criteria passed, required
+  verification evidence is present, and blockers are absent.
+
+Do not use `Done` or manager-facing completion language unless the acceptance
+result is `accepted`.
 
 ## Required Product Facts
 
@@ -86,20 +136,37 @@ If any fact is unknown, ask one focused question or mark the task `Blocked`.
 
 ## Workflow
 
-1. Read project context:
+1. Read the skill index first:
+   - `.claude/skills/INDEX.md`
+   Select candidate skills from index cards, then open the full bodies only for
+   selected available skills. If a relevant skill is still `planned`, record
+   the gap and use the roadmap contract as a temporary checklist.
+2. Read project context:
    - `.claude/skills/project-knowledge/references/product-rules.md`
    - `.claude/skills/project-knowledge/references/architecture.md`
    - `.claude/skills/project-knowledge/references/patterns.md`
    - `bot/products/registry.py`
-2. Start with the executable interview assignment:
+3. At the start of a new phase, read `work/backlog.md` and classify each item:
+   - `include`: add to the current phase plan
+   - `leave`: keep for a later phase
+   - `drop`: obsolete, duplicate, or already solved
+   Do not pull backlog items into the middle of an active phase unless they
+   block the current acceptance criteria.
+4. Start with the executable interview assignment:
    ```powershell
    python scripts/product_orchestrator.py --interview "<display name>"
    ```
    Treat unanswered required facts as blockers; do not infer business rules.
-   If product aliases are unknown, run the product alias researcher and present
-   strong/medium/risky candidates to the requester before editing the spec.
-   Every JSON spec must carry the `alias_research` handoff. `--spec` must block
-   if aliases in `ProductConfig` are not present in `selected_aliases`.
+   If product aliases are unknown, run the product alias researcher by default
+   and present strong/medium/risky candidates to the requester before editing
+   the spec. Use Faraday when explicitly requested, when the requester names
+   Faraday as the research source, or when external product wording is too
+   broad/ambiguous for local project knowledge. Every JSON spec must carry the
+   `alias_research` handoff. The handoff must include `researcher`
+   (`product-alias-researcher` or `Faraday`), `strong_aliases`,
+   `selected_aliases`, risky/medium candidates when found, sources, and a
+   recommendation. `--spec` must block if aliases in `ProductConfig` are not
+   present in `selected_aliases`.
    Product color parsing uses the shared vocabulary in `bot/products/colors.py`
    for every product; do not create per-product color dictionaries unless the
    roadmap is explicitly changed. Unknown color names must be clarified to a
@@ -107,30 +174,46 @@ If any fact is unknown, ask one focused question or mark the task `Blocked`.
    Drawing handling is shared across products: ask whether a drawing exists,
    accept image/PDF, use the drawing selector to choose the relevant page/image,
    insert it into `МЕСТО_ЧЕРТЕЖА`, and reference files in YouGile Description.
-3. Create or update a JSON product spec. Use:
+5. Create or update a JSON product spec. Use:
    ```powershell
    python scripts/add_product_scaffold.py --example
    python scripts/add_product_scaffold.py path/to/product.json
    python scripts/product_orchestrator.py --spec path/to/product.json
    ```
-4. Update `bot/products/registry.py` as the single source for product metadata.
-5. Update `bot/products/fixtures.py` only when new required parameter examples are needed.
-6. Update deterministic extraction in `bot/services/llm.py` only when tests prove the current extractor cannot parse confirmed manager wording.
-7. Keep Telegram UX stable unless the requested product behavior requires a visible change and the user confirms it.
-8. Run gates:
+6. Update `bot/products/registry.py` as the single source for product metadata.
+7. Update `bot/products/fixtures.py` only when new required parameter examples are needed.
+8. Update deterministic extraction in `bot/services/llm.py` only when tests prove the current extractor cannot parse confirmed manager wording.
+9. Keep Telegram UX stable unless the requested product behavior requires a visible change and the user confirms it.
+10. Run gates:
    ```powershell
    python scripts/llm_quality.py
    python scripts/pre_deploy_qa.py
    ```
-9. Review independently:
+11. Review independently:
    - every required param has an Excel mapping
    - every calculator file or variant exists under `CALCULATORS_DIR`
    - fixtures cover every required param
    - dry-run/intake flow still reaches confirmation
    - no admin-only command became visible to normal users
    - no roadmap file changed without explicit confirmation
-10. Update project docs only when the product contract or reusable pattern changed.
-11. Report changed files, tests, risks, and unresolved questions.
+12. Run the acceptance check against every selected skill:
+    - compare outputs with each skill's acceptance criteria
+    - verify required commands/tests or document why they could not run
+    - classify the result as `needs_rework`, `blocked`, `manual_required`, or
+      `accepted`
+13. If the result is `needs_rework`, send the work back through the smallest
+    necessary implementation loop and re-check acceptance:
+    ```text
+    done by executor -> checked by orchestrator -> not accepted -> rework
+    -> checked again -> accepted or blocked
+    ```
+14. Update project docs only when the product contract or reusable pattern changed.
+15. After green `python scripts/pre_deploy_qa.py`, run the project closure
+    `/done` handoff before declaring the phase complete or preparing a commit.
+    Treat documentation-reviewer or completeness-validator gaps as
+    `needs_rework`.
+16. Report selected skills, acceptance result, verification evidence, changed
+    files, risks, and unresolved questions.
 
 ## Human Confirmation Gates
 
@@ -144,6 +227,25 @@ Ask for explicit confirmation before:
 - deleting files, moving calculators, or changing calculator storage paths
 
 Do not stop for confirmation when only adding tests, registry visibility for confirmed calculator files, scaffold output, or documentation that records already-confirmed behavior.
+
+## Failure Handling
+
+- Unknown required product facts: `blocked` until the requester provides them.
+- Ambiguous product business rules: `manual_required` for an explicit decision.
+- Failed tests or acceptance criteria: `needs_rework`.
+- Missing calculator files, credentials, or inaccessible external systems:
+  `blocked` when local rework cannot resolve them.
+- Planned-but-missing selected skills: record the gap and use the roadmap
+  checklist as a temporary acceptance surface.
+
+## Verification Commands/Tests
+
+```powershell
+python scripts/product_orchestrator.py --interview "<display name>"
+python scripts/product_orchestrator.py --spec path/to/product.json
+python scripts/llm_quality.py
+python scripts/pre_deploy_qa.py
+```
 
 ## Handoff Format
 
@@ -164,6 +266,9 @@ Require completion reports to include:
 
 ```text
 Status:
+Selected skills:
+Acceptance result:
+Backlog review:
 Changed files:
 What changed:
 Verification run:
@@ -171,10 +276,13 @@ Findings or blockers:
 Next action:
 ```
 
-## Done Definition
+## Acceptance Criteria
 
 A product orchestration step is done only when:
 
+- the selected skills were read and their acceptance criteria were checked
+- `work/backlog.md` was reviewed at the start of a new phase and each item was
+  classified as `include`, `leave`, or `drop`
 - product metadata lives in `ProductConfig`
 - calculator file and variants are visible and tested
 - generated fixture path is covered
@@ -182,3 +290,5 @@ A product orchestration step is done only when:
 - pre-deploy QA passes or the failure is documented as environmental
 - docs checklist is complete
 - user-facing changes were either avoided or explicitly confirmed
+- the final acceptance result is `accepted`; otherwise report `needs_rework`,
+  `blocked`, or `manual_required`

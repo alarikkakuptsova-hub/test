@@ -52,6 +52,7 @@ def main() -> int:
         return 9
 
     gates = (
+        [sys.executable, "scripts/skill_contract_qa.py"],
         [sys.executable, "scripts/llm_quality.py"],
         [sys.executable, "-m", "pytest", "tests"],
     )

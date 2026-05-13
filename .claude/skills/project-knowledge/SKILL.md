@@ -9,9 +9,11 @@ description: |
 
 # Project Knowledge
 
+## Short Description
+
 This skill provides access to project documentation that defines how this project works, how code should be written, and how features should be developed.
 
-## When to use
+## When To Use
 
 Activate this skill when you need to:
 - Understand project architecture, tech stack, and data model
@@ -19,6 +21,45 @@ Activate this skill when you need to:
 - Check deployment setup, monitoring, and operational procedures
 - Apply UX guidelines and design system
 - Make technical decisions aligned with project standards
+
+## Inputs
+
+- Task goal and affected project area.
+- Relevant files, modules, or business flow.
+- Any user-provided business decision or constraint.
+
+## Outputs
+
+- Specific project references to follow.
+- Applicable conventions, rules, and constraints.
+- Blockers or missing business facts when project knowledge is incomplete.
+
+## Workflow
+
+1. Identify the project area affected by the task.
+2. Read only the relevant reference files from `references/`.
+3. Apply the documented conventions and business rules.
+4. Update project knowledge when the task changes a reusable rule or pattern.
+
+## Acceptance Criteria
+
+- The answer or implementation follows the relevant project references.
+- Missing or contradictory project facts are reported instead of guessed.
+- Any reusable new pattern is recorded in the appropriate reference.
+
+## Failure Handling
+
+- If project documentation conflicts with user instructions, ask for the
+  business decision or follow the newest explicit user direction.
+- If a required project fact is missing, mark the task blocked or ask one
+  focused question.
+- If a reference is stale, update it as part of the roadmap/documentation flow.
+
+## Verification Commands/Tests
+
+```powershell
+python scripts/pre_deploy_qa.py
+```
 
 ## Core references
 

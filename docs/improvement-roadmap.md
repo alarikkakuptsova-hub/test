@@ -304,6 +304,28 @@ Health check не обещает "Excel точно сработает" — то�
 - После накопления опыта с ProductConfig — routing rules тоже переходят в конфиг
 - `intake.py` перестаёт знать о конкретных продуктах полностью
 
+### 3.8 Orchestrator Acceptance Gate
+- Оркестратор читает `.claude/skills/INDEX.md` в начале задачи и выбирает skills
+  по индексным карточкам, не открывая все полные тела подряд
+- Для выбранных skills оркестратор читает полный `SKILL.md` и проверяет их
+  acceptance criteria перед финальным ответом
+- Каждый поток получает artifact manifest: локальные файлы, PDF, drawing,
+  Sheets row/update, YouGile card/uploads и `operation_log` stages
+- Финальный статус задачи один из: `needs_rework`, `blocked`,
+  `manual_required`, `accepted`
+- Rework loop обязателен:
+
+```text
+done by executor -> checked by orchestrator -> not accepted -> rework
+-> checked again -> accepted or blocked
+```
+
+- QA report включает selected skills, verification evidence, warnings и blockers
+- Успешные повторяемые находки сначала попадают в project patterns/decisions,
+  затем повышаются до skill contract, когда становятся обязательным поведением
+- Human review нужен для business/product decisions, а не как первая линия
+  технической проверки артефактов
+
 ---
 
 ## Сводная таблица
@@ -332,6 +354,7 @@ Health check не обещает "Excel точно сработает" — то�
 | 3.5 | Dry-run режим | Тестирование продуктов | М | 3 |
 | 3.6 | Тест локальной модели | LLM не распознаёт поля | М | 3 |
 | 3.7 | Полный FSM из конфига | Масштабирование intake | Б | 3 |
+| 3.8 | Orchestrator Acceptance Gate | Нет владельца финальной приёмки | С | 3 |
 
 *М — малое, С — среднее, Б — большое*
 
