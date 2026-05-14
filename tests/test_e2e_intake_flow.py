@@ -22,54 +22,6 @@ def _write_valid_pdf(path: Path, text: str = "test offer") -> None:
         doc.close()
 
 
-def _fake_fitz_renderer(width: int = 100, height: int = 100):
-    class FakePixmap:
-        def __init__(self):
-            self.width = width
-            self.height = height
-            self.samples = b"\xff\xff\xff" * width * height
-
-    class FakePage:
-        def insert_text(self, *args, **kwargs):
-            return None
-
-        def get_pixmap(self, *args, **kwargs):
-            return FakePixmap()
-
-    class FakeDoc:
-        page_count = 1
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc, tb):
-            return False
-
-        def load_page(self, index):
-            return FakePage()
-
-        def new_page(self):
-            return FakePage()
-
-        def save(self, path):
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
-            Path(path).write_bytes(b"%PDF-1.4 fake-rendered")
-
-        def close(self):
-            return None
-
-    class FakeFitz:
-        class Matrix:
-            def __init__(self, *_args):
-                pass
-
-        @staticmethod
-        def open(_path=None):
-            return FakeDoc()
-
-    return FakeFitz
-
-
 class DummyState:
     def __init__(self):
         self.data = {}
@@ -97,11 +49,11 @@ async def initialized_db():
 
 
 @pytest.mark.asyncio
-async def test_e2e_text_to_offer_with_mocked_external_writes(monkeypatch):
+async def test_e2e_text_to_offer_with_mocked_external_writes(monkeypatch, fake_fitz_renderer):
     state = DummyState()
     calls = []
 
-    monkeypatch.setattr(intake.drawing_selector, "fitz", _fake_fitz_renderer())
+    monkeypatch.setattr(intake.drawing_selector, "fitz", fake_fitz_renderer())
     monkeypatch.setattr(intake.contacts, "search_contact", lambda name: _async_value(None))
     monkeypatch.setattr(intake.contacts, "create_contact", lambda name, phone: _async_value(101))
     monkeypatch.setattr(

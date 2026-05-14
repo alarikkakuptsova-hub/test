@@ -82,54 +82,6 @@ def _fake_fitz_for_page_image(page_image):
     return FakeFitz
 
 
-def _fake_fitz_renderer(width: int = 100, height: int = 100):
-    class FakePixmap:
-        def __init__(self):
-            self.width = width
-            self.height = height
-            self.samples = b"\xff\xff\xff" * width * height
-
-    class FakePage:
-        def insert_text(self, *args, **kwargs):
-            return None
-
-        def get_pixmap(self, *args, **kwargs):
-            return FakePixmap()
-
-    class FakeDoc:
-        page_count = 1
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc, tb):
-            return False
-
-        def load_page(self, index):
-            return FakePage()
-
-        def new_page(self):
-            return FakePage()
-
-        def save(self, path):
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
-            Path(path).write_bytes(b"%PDF-1.4 fake-rendered")
-
-        def close(self):
-            return None
-
-    class FakeFitz:
-        class Matrix:
-            def __init__(self, *_args):
-                pass
-
-        @staticmethod
-        def open(_path=None):
-            return FakeDoc()
-
-    return FakeFitz
-
-
 class DummyState:
     def __init__(self):
         self.data = {}
@@ -1501,10 +1453,10 @@ async def test_contact_stage_is_reused_on_retry(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_retry_after_partial_external_success_reuses_completed_stages(monkeypatch):
+async def test_retry_after_partial_external_success_reuses_completed_stages(monkeypatch, fake_fitz_renderer):
     state = DummyState()
     request_id = await db.create_request(user_id=5)
-    monkeypatch.setattr(intake.drawing_selector, 'fitz', _fake_fitz_renderer())
+    monkeypatch.setattr(intake.drawing_selector, 'fitz', fake_fitz_renderer())
     await state.update_data(
         request_id=request_id,
         product_type=intake.llm.PRODUCT_BALCONIES,
@@ -1619,10 +1571,10 @@ async def test_artifact_acceptance_blocks_completed_status_when_pdf_is_missing(m
 
 
 @pytest.mark.asyncio
-async def test_retry_after_artifact_acceptance_gap_regenerates_pdf_only(monkeypatch):
+async def test_retry_after_artifact_acceptance_gap_regenerates_pdf_only(monkeypatch, fake_fitz_renderer):
     state = DummyState()
     request_id = await db.create_request(user_id=5)
-    monkeypatch.setattr(intake.drawing_selector, 'fitz', _fake_fitz_renderer())
+    monkeypatch.setattr(intake.drawing_selector, 'fitz', fake_fitz_renderer())
     await state.update_data(
         request_id=request_id,
         product_type=intake.llm.PRODUCT_BALCONIES,
@@ -1729,9 +1681,9 @@ async def test_artifact_acceptance_requires_drawing_upload_when_drawing_exists(t
 
 
 @pytest.mark.asyncio
-async def test_artifact_acceptance_warns_when_drawing_selection_is_missing(monkeypatch, tmp_path):
+async def test_artifact_acceptance_warns_when_drawing_selection_is_missing(monkeypatch, tmp_path, fake_fitz_renderer):
     request_id = await db.create_request(user_id=5)
-    monkeypatch.setattr(intake.drawing_selector, 'fitz', _fake_fitz_renderer())
+    monkeypatch.setattr(intake.drawing_selector, 'fitz', fake_fitz_renderer())
     pdf_path = tmp_path / 'offer.pdf'
     drawing_path = tmp_path / 'drawing.png'
     _write_valid_pdf(pdf_path, "artifact-test")
@@ -2229,10 +2181,10 @@ async def test_dryrun_command_text_is_readable_for_admin_errors():
 
 
 @pytest.mark.asyncio
-async def test_resume_draft_restores_state_and_continues(monkeypatch):
+async def test_resume_draft_restores_state_and_continues(monkeypatch, fake_fitz_renderer):
     state = DummyState()
     request_id = await db.create_request(user_id=5)
-    monkeypatch.setattr(intake.drawing_selector, 'fitz', _fake_fitz_renderer())
+    monkeypatch.setattr(intake.drawing_selector, 'fitz', fake_fitz_renderer())
     await db.save_request_draft(
         request_id=request_id,
         user_id=5,

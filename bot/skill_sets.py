@@ -11,8 +11,3 @@ RUNTIME_ACCEPTANCE_SKILLS = (
     "offer-drawing-insertion",
     "artifact-acceptance-qa",
 )
-
-ORDER_OWNER_SKILLS = (
-    *PRODUCT_ORCHESTRATION_SKILLS,
-    *tuple(skill for skill in RUNTIME_ACCEPTANCE_SKILLS if skill not in PRODUCT_ORCHESTRATION_SKILLS),
-)
