@@ -180,11 +180,11 @@ exists), Sheets row, YouGile task id, and YouGile PDF URL. If acceptance fails,
 the flow returns an `artifact_acceptance` error with retry instead of telling
 the manager the КП is ready.
 
-PDF acceptance includes render QA when PyMuPDF/`fitz` is available: the runtime
-opens the PDF and renders the first page. Broken/non-renderable PDFs are
+PDF acceptance requires render QA through PyMuPDF/`fitz`: the runtime opens the
+PDF and renders the first page. Broken/non-renderable PDFs are
 `artifact_acceptance` blockers. If the renderer is unavailable in the local
 environment, the artifact report must include `pdf_render_unavailable:PyMuPDF`
-as a warning so the QA gap is visible.
+as a blocker because `PyMuPDF` is a declared runtime dependency.
 
 Drawing-backed acceptance should carry drawing evidence forward. Runtime
 artifact manifests include `drawing_selection` when the upload/selection flow
@@ -195,8 +195,9 @@ future visual detection of the drawing inside the final PDF.
 Final-PDF drawing visual QA now runs when PDF rendering and image tooling are
 available. The runtime renders the offer page and performs a thumbnail
 similarity smoke-check against the selected drawing image. If the drawing is not
-found, `drawing_not_visible_in_pdf` blocks completion; if tooling is missing,
-the report records a visible `drawing_visual_qa_unavailable:*` warning.
+found, `drawing_not_visible_in_pdf` blocks completion; if PyMuPDF is missing,
+`drawing_visual_qa_unavailable:PyMuPDF` blocks completion. Other image-tooling
+gaps record a visible `drawing_visual_qa_unavailable:*` warning.
 
 Excel drawing insertion writes a sidecar artifact manifest next to the exported
 PDF (`*.artifacts.json`). Runtime acceptance reads `drawing_excel_placement`;

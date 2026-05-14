@@ -152,8 +152,9 @@ flowchart TD
   result, and drawing stage when a drawing exists. Missing required evidence
   returns `artifact_acceptance` with retry instead of telling the manager the КП
   is ready.
-- Offer PDF acceptance includes render QA when PyMuPDF is available; missing
-  renderer is reported as a warning. Drawing-backed requests carry drawing
+- Offer PDF acceptance requires PyMuPDF render QA; missing renderer is an
+  `artifact_acceptance` blocker because `PyMuPDF` is a declared runtime
+  dependency. Drawing-backed requests carry drawing
   selection, Excel placement sidecar evidence, final-PDF visual smoke-checks,
   anchor/aspect-ratio checks, and forbidden-zone overlap checks when the
   required tooling/evidence is available.

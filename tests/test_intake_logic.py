@@ -42,6 +42,9 @@ def _fake_fitz_for_page_image(page_image):
         samples = page_image.convert("RGB").tobytes()
 
     class FakePage:
+        def insert_text(self, *args, **kwargs):
+            return None
+
         def get_pixmap(self, *args, **kwargs):
             return FakePixmap()
 
@@ -57,6 +60,16 @@ def _fake_fitz_for_page_image(page_image):
         def load_page(self, index):
             return FakePage()
 
+        def new_page(self):
+            return FakePage()
+
+        def save(self, path):
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_bytes(b"%PDF-1.4 fake-rendered")
+
+        def close(self):
+            return None
+
     class FakeFitz:
         class Matrix:
             def __init__(self, *_args):
@@ -64,6 +77,54 @@ def _fake_fitz_for_page_image(page_image):
 
         @staticmethod
         def open(_path):
+            return FakeDoc()
+
+    return FakeFitz
+
+
+def _fake_fitz_renderer(width: int = 100, height: int = 100):
+    class FakePixmap:
+        def __init__(self):
+            self.width = width
+            self.height = height
+            self.samples = b"\xff\xff\xff" * width * height
+
+    class FakePage:
+        def insert_text(self, *args, **kwargs):
+            return None
+
+        def get_pixmap(self, *args, **kwargs):
+            return FakePixmap()
+
+    class FakeDoc:
+        page_count = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def load_page(self, index):
+            return FakePage()
+
+        def new_page(self):
+            return FakePage()
+
+        def save(self, path):
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_bytes(b"%PDF-1.4 fake-rendered")
+
+        def close(self):
+            return None
+
+    class FakeFitz:
+        class Matrix:
+            def __init__(self, *_args):
+                pass
+
+        @staticmethod
+        def open(_path=None):
             return FakeDoc()
 
     return FakeFitz
@@ -1443,6 +1504,7 @@ async def test_contact_stage_is_reused_on_retry(monkeypatch):
 async def test_retry_after_partial_external_success_reuses_completed_stages(monkeypatch):
     state = DummyState()
     request_id = await db.create_request(user_id=5)
+    monkeypatch.setattr(intake.drawing_selector, 'fitz', _fake_fitz_renderer())
     await state.update_data(
         request_id=request_id,
         product_type=intake.llm.PRODUCT_BALCONIES,
@@ -1560,6 +1622,7 @@ async def test_artifact_acceptance_blocks_completed_status_when_pdf_is_missing(m
 async def test_retry_after_artifact_acceptance_gap_regenerates_pdf_only(monkeypatch):
     state = DummyState()
     request_id = await db.create_request(user_id=5)
+    monkeypatch.setattr(intake.drawing_selector, 'fitz', _fake_fitz_renderer())
     await state.update_data(
         request_id=request_id,
         product_type=intake.llm.PRODUCT_BALCONIES,
@@ -1666,8 +1729,9 @@ async def test_artifact_acceptance_requires_drawing_upload_when_drawing_exists(t
 
 
 @pytest.mark.asyncio
-async def test_artifact_acceptance_warns_when_drawing_selection_is_missing(tmp_path):
+async def test_artifact_acceptance_warns_when_drawing_selection_is_missing(monkeypatch, tmp_path):
     request_id = await db.create_request(user_id=5)
+    monkeypatch.setattr(intake.drawing_selector, 'fitz', _fake_fitz_renderer())
     pdf_path = tmp_path / 'offer.pdf'
     drawing_path = tmp_path / 'drawing.png'
     _write_valid_pdf(pdf_path, "artifact-test")
@@ -1690,12 +1754,20 @@ async def test_artifact_acceptance_warns_when_drawing_selection_is_missing(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_artifact_acceptance_reads_excel_drawing_manifest(tmp_path):
+async def test_artifact_acceptance_reads_excel_drawing_manifest(monkeypatch, tmp_path):
+    try:
+        from PIL import Image
+    except Exception:
+        pytest.skip("Pillow is unavailable")
     request_id = await db.create_request(user_id=5)
     pdf_path = tmp_path / 'offer.pdf'
     drawing_path = tmp_path / 'drawing.png'
     _write_valid_pdf(pdf_path, "artifact-test")
     _write_png(drawing_path, (220, 30, 30))
+    page_image = Image.new("RGB", (100, 100), (255, 255, 255))
+    drawing_image = Image.open(drawing_path).convert("RGB")
+    page_image.paste(drawing_image, (30, 30))
+    monkeypatch.setattr(intake.drawing_selector, 'fitz', _fake_fitz_for_page_image(page_image))
     intake.excel._write_artifact_manifest(
         pdf_path,
         {
@@ -1943,7 +2015,7 @@ async def test_artifact_acceptance_blocks_unrenderable_pdf(monkeypatch, tmp_path
 
 
 @pytest.mark.asyncio
-async def test_artifact_acceptance_warns_when_pdf_renderer_is_unavailable(monkeypatch, tmp_path):
+async def test_artifact_acceptance_blocks_when_pdf_renderer_is_unavailable(monkeypatch, tmp_path):
     monkeypatch.setattr(intake.drawing_selector, 'fitz', None)
     request_id = await db.create_request(user_id=5)
     pdf_path = tmp_path / 'offer.pdf'
@@ -1960,8 +2032,8 @@ async def test_artifact_acceptance_warns_when_pdf_renderer_is_unavailable(monkey
         drawing_path=None,
     )
 
-    assert result['acceptance_result'] == 'accepted'
-    assert 'pdf_render_unavailable:PyMuPDF' in result['warnings']
+    assert result['acceptance_result'] == 'needs_rework'
+    assert 'pdf_render_unavailable:PyMuPDF' in result['blockers']
     assert result['manifest']['pdf_render']['checked'] is False
 
 
@@ -2160,6 +2232,7 @@ async def test_dryrun_command_text_is_readable_for_admin_errors():
 async def test_resume_draft_restores_state_and_continues(monkeypatch):
     state = DummyState()
     request_id = await db.create_request(user_id=5)
+    monkeypatch.setattr(intake.drawing_selector, 'fitz', _fake_fitz_renderer())
     await db.save_request_draft(
         request_id=request_id,
         user_id=5,

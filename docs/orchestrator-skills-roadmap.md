@@ -351,7 +351,8 @@ Completed deliverables:
   warnings, and retry affordance.
 - Added targeted regressions in `tests/test_intake_logic.py`.
 - Added PDF render QA for runtime artifact acceptance: first-page render is
-  checked when PyMuPDF is available; missing renderer is reported as a warning.
+  required through PyMuPDF; missing renderer is an acceptance blocker because
+  PyMuPDF is a declared runtime dependency.
 - Added drawing selection/source evidence to the artifact manifest, with a
   visible warning when selection evidence is missing.
 - Added final-PDF drawing visual smoke-check: when rendering/image tooling is

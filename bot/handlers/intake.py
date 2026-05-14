@@ -27,6 +27,7 @@ from bot.config import config
 from bot.locks import intake_start_lock, stt_llm_queue
 from bot.products import intake_rules, registry
 from bot.services import contacts, drawing_selector, excel, llm, sheets, stt, yougile
+from bot.skill_sets import RUNTIME_ACCEPTANCE_SKILLS
 from bot.services.reporting import parse_date_str
 from bot.states import IntakeForm
 from bot.structured_logs import elapsed_ms, log_event
@@ -43,11 +44,6 @@ STT_TOO_SHORT_TEXT = "Не расслышал, повторите или нап�
 STT_MIN_LENGTH = 10
 TEXT_INTAKE_COLLECT_SECONDS = 2.0
 LLM_TIMEOUT_MINUTES = max(1, math.ceil(llm.OLLAMA_TIMEOUT / 60))
-RUNTIME_ACCEPTANCE_SKILLS = (
-    "intake-field-extraction",
-    "offer-drawing-insertion",
-    "artifact-acceptance-qa",
-)
 LLM_PROCESSING_TEXT = (
     f"⏳ Обрабатываю Ваш запрос. На размышление потрачу до {LLM_TIMEOUT_MINUTES} мин."
 )
@@ -1212,8 +1208,8 @@ def _rectangles_overlap(first: dict[str, Any], second: dict[str, Any]) -> bool:
 def _check_pdf_renderable(pdf_path: Path) -> dict[str, Any]:
     if drawing_selector.fitz is None:
         return {
-            "blocker": None,
-            "warning": "pdf_render_unavailable:PyMuPDF",
+            "blocker": "pdf_render_unavailable:PyMuPDF",
+            "warning": None,
             "manifest": {"checked": False, "reason": "PyMuPDF unavailable"},
         }
     try:
@@ -1262,8 +1258,8 @@ def _check_pdf_renderable(pdf_path: Path) -> dict[str, Any]:
 def _check_drawing_visible_in_pdf(pdf_path: Path, drawing_path: Path) -> dict[str, Any]:
     if drawing_selector.fitz is None:
         return {
-            "blocker": None,
-            "warning": "drawing_visual_qa_unavailable:PyMuPDF",
+            "blocker": "drawing_visual_qa_unavailable:PyMuPDF",
+            "warning": None,
             "manifest": {"checked": False, "reason": "PyMuPDF unavailable"},
         }
     try:

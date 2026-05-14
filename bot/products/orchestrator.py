@@ -7,17 +7,13 @@ from typing import Any, Literal
 from bot.products import registry
 from bot.products.fixtures import build_product_intake_fixtures
 from bot.services import llm
+from bot.skill_sets import PRODUCT_ORCHESTRATION_SKILLS
 from scripts import add_product_scaffold
 from scripts import skill_contract_qa
 
 
 TEST_PRODUCT_ID = "ac_boxes"
 AcceptanceResult = Literal["needs_rework", "blocked", "manual_required", "accepted"]
-PRODUCT_ORCHESTRATION_SKILLS = (
-    "project-knowledge",
-    "product-add-orchestrator",
-    "intake-field-extraction",
-)
 INTERVIEW_BLOCKS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "1. Идентичность продукта",
