@@ -147,11 +147,29 @@ flowchart TD
 - Excel preflight checks product calculator file existence, file lock, and Excel COM availability before contacts/Excel work starts.
 - External writes append to SQLite `operation_log`: `excel`, `sheets`, `yougile_card`, `yougile_pdf`, `yougile_drawing`.
 - Retry/resume reuses completed operations from `operation_log`.
+- Before marking a request `completed`, runtime artifact acceptance checks the
+  local offer PDF, required operation-log stages, Sheets row, YouGile task/PDF
+  result, and drawing stage when a drawing exists. Missing required evidence
+  returns `artifact_acceptance` with retry instead of telling the manager the КП
+  is ready.
+- Offer PDF acceptance includes render QA when PyMuPDF is available; missing
+  renderer is reported as a warning. Drawing-backed requests carry drawing
+  selection, Excel placement sidecar evidence, final-PDF visual smoke-checks,
+  anchor/aspect-ratio checks, and forbidden-zone overlap checks when the
+  required tooling/evidence is available.
+- Long processing messages include a cancel action. If the manager cancels
+  while an external step is running, the current call may finish, but intake
+  checks request status before starting the next external step or marking the
+  request complete.
 - Google Sheets writes internal `request_id` to column `D` and looks it up before inserting a new product row.
 - `/resume [request_id]` restores an unfinished draft and continues remaining steps.
 - `/dryrun <request text>` runs extraction/FSM validation without contacts, Excel, Sheets, or YouGile side effects.
 - `/stats [days]` gives admin a SQLite-backed business summary.
 - `OLLAMA_MODEL` controls the local Ollama model; use `python scripts/local_model_quality.py <model>` to compare extraction quality.
+- Delivery-city extraction accepts delivery-context wording such as `Доставка
+  Хабаровск`, `Поставка на объект во Владивосток`, and `Отгрузка до Артема`
+  deterministically, while avoiding false positives from object names such as
+  `ЖК Владивосток`.
 
 ## Real flow verification
 

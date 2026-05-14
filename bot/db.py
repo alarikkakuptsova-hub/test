@@ -180,6 +180,14 @@ async def update_request(request_id: int, status: str, **kwargs: Any) -> None:
     )
 
 
+async def get_request(request_id: int) -> dict[str, Any] | None:
+    row = await _fetchone(
+        "SELECT id, user_id, product_type, status, error_type, started_at, completed_at, contact_id FROM requests WHERE id = ?",
+        (request_id,),
+    )
+    return _row_to_dict(row) if row is not None else None
+
+
 async def log_failure(user_id: int, request_id: int | None, error_type: str) -> int:
     connection = await _get_connection()
     cursor = await connection.execute(

@@ -36,12 +36,18 @@ logger = logging.getLogger(__name__)
 router = Router()
 
 RETRY_BUTTON_TEXT = "Повторить незавершённые шаги"
+CANCEL_PROCESSING_TEXT = "Отменить заявку"
 DEFAULTS_SEPARATOR_TEXT = "Изменить значения"
 CALCULATING_TEXT = "Рассчитываю, подождите..."
 STT_TOO_SHORT_TEXT = "Не расслышал, повторите или напишите текстом."
 STT_MIN_LENGTH = 10
 TEXT_INTAKE_COLLECT_SECONDS = 2.0
 LLM_TIMEOUT_MINUTES = max(1, math.ceil(llm.OLLAMA_TIMEOUT / 60))
+RUNTIME_ACCEPTANCE_SKILLS = (
+    "intake-field-extraction",
+    "offer-drawing-insertion",
+    "artifact-acceptance-qa",
+)
 LLM_PROCESSING_TEXT = (
     f"⏳ Обрабатываю Ваш запрос. На размышление потрачу до {LLM_TIMEOUT_MINUTES} мин."
 )
@@ -87,6 +93,12 @@ def _llm_processing_text() -> str:
             f"(~{status.estimate_minutes} мин)."
         )
     return LLM_PROCESSING_TEXT
+
+
+def _build_processing_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text=CANCEL_PROCESSING_TEXT, callback_data="cancel_processing")]]
+    )
 
 
 def _field_label(param_name: str) -> str:
@@ -319,13 +331,47 @@ def _looks_like_city_only_answer(answer: str, missing: list[str]) -> bool:
 def _render_completed_caption(result: dict[str, Any]) -> str:
     lines = ["✅ Заявка принята. Прикладываю готовое КП."]
 
+    request_id = result.get("request_id")
+    if request_id:
+        lines.append(f"✅ request_id: {request_id}")
+
     row = result.get("row")
     if row:
-        lines.append("✅ Данные внесены в CRM")
+        lines.append(f"✅ Данные внесены в CRM, строка {row}")
 
     yougile_task_id = result.get("yougile_task_id")
     if yougile_task_id:
-        lines.append("✅ Задача поставлена менеджеру")
+        lines.append(f"✅ Задача поставлена менеджеру: {yougile_task_id}")
+
+    if result.get("acceptance_result") == "accepted":
+        lines.append("✅ Артефакты проверены оркестратором")
+
+    warnings = result.get("warnings") or []
+    if warnings:
+        lines.append("⚠️ Предупреждения: " + "; ".join(str(item) for item in warnings))
+
+    return "\n".join(lines)
+
+
+def _render_artifact_acceptance_report(result: dict[str, Any]) -> str:
+    lines = []
+    acceptance_result = result.get("acceptance_result")
+    if acceptance_result:
+        lines.append(f"Acceptance result: {acceptance_result}")
+
+    selected_skills = result.get("selected_skills") or []
+    if selected_skills:
+        lines.append("Selected skills: " + ", ".join(str(item) for item in selected_skills))
+
+    blockers = result.get("blockers") or []
+    if blockers:
+        lines.append("Blockers:")
+        lines.extend(f"- {item}" for item in blockers)
+
+    warnings = result.get("warnings") or []
+    if warnings:
+        lines.append("Warnings:")
+        lines.extend(f"- {item}" for item in warnings)
 
     return "\n".join(lines)
 
@@ -467,7 +513,7 @@ def _editable_field_value(data: dict[str, Any], field_name: str) -> Any:
 def _make_notify(message: Message | None):
     async def _notify() -> None:
         if message is not None:
-            await message.answer(CALCULATING_TEXT)
+            await message.answer(CALCULATING_TEXT, reply_markup=_build_processing_keyboard())
 
     return _notify
 
@@ -821,6 +867,9 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
     )
     if isinstance(contact_result, dict):
         return contact_result
+    cancelled = await _stop_if_cancelled(request_id)
+    if cancelled:
+        return cancelled
     contact_id = int(contact_result)
 
     await state.update_data(contact_id=contact_id)
@@ -842,6 +891,9 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
     )
     if step_result is not None:
         return step_result
+    cancelled = await _stop_if_cancelled(request_id)
+    if cancelled:
+        return cancelled
 
     row_result = await _run_step(
         user_id,
@@ -857,6 +909,9 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
     )
     if isinstance(row_result, dict):
         return row_result
+    cancelled = await _stop_if_cancelled(request_id)
+    if cancelled:
+        return cancelled
     row = int(row_result)
     await state.update_data(contact_row=row)
 
@@ -873,6 +928,9 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
     )
     if isinstance(step_result, dict):
         return step_result
+    cancelled = await _stop_if_cancelled(request_id)
+    if cancelled:
+        return cancelled
     yougile_task_id = str(step_result)
 
     step_result = await _run_step(
@@ -886,6 +944,9 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
     )
     if isinstance(step_result, dict):
         return step_result
+    cancelled = await _stop_if_cancelled(request_id)
+    if cancelled:
+        return cancelled
     yougile_offer_url = str(step_result)
 
     if drawing_path:
@@ -900,6 +961,9 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
         )
         if isinstance(step_result, dict):
             return step_result
+        cancelled = await _stop_if_cancelled(request_id)
+        if cancelled:
+            return cancelled
         if isinstance(drawing_selection, dict):
             step_result = await _run_step(
                 user_id,
@@ -912,7 +976,45 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
             )
             if isinstance(step_result, dict):
                 return step_result
+            cancelled = await _stop_if_cancelled(request_id)
+            if cancelled:
+                return cancelled
 
+    cancelled = await _stop_if_cancelled(request_id)
+    if cancelled:
+        return cancelled
+    acceptance = await _accept_order_artifacts(
+        request_id=request_id,
+        pdf_path=pdf_path,
+        row=row,
+        yougile_task_id=yougile_task_id,
+        yougile_offer_url=yougile_offer_url,
+        drawing_path=drawing_path,
+        drawing_selection=drawing_selection if isinstance(drawing_selection, dict) else None,
+    )
+    if acceptance["acceptance_result"] != "accepted":
+        error_type = "artifact_acceptance"
+        await db.log_failure(user_id, request_id, error_type)
+        await db.update_request(request_id, "error", error_type=error_type, product_type=product_type)
+        logger.warning(
+            "Request %s failed artifact acceptance: %s",
+            request_id,
+            acceptance["blockers"],
+        )
+        return {
+            "status": "error",
+            "error_type": error_type,
+            "request_id": request_id,
+            "retry_action": RETRY_BUTTON_TEXT,
+            "selected_skills": acceptance["selected_skills"],
+            "acceptance_result": acceptance["acceptance_result"],
+            "blockers": acceptance["blockers"],
+            "warnings": acceptance["warnings"],
+        }
+
+    cancelled = await _stop_if_cancelled(request_id)
+    if cancelled:
+        return cancelled
     await db.update_request(request_id, "completed", product_type=product_type, contact_id=contact_id)
     await db.update_request_draft_status(request_id, "completed")
     await state.clear()
@@ -932,7 +1034,328 @@ async def continue_after_params(user_id: int, state: FSMContext, notify=None) ->
         "object_name": object_name,
         "yougile_task_id": yougile_task_id,
         "yougile_offer_url": yougile_offer_url,
+        "selected_skills": acceptance["selected_skills"],
+        "acceptance_result": acceptance["acceptance_result"],
+        "artifact_manifest": acceptance["manifest"],
+        "warnings": acceptance["warnings"],
     }
+
+
+async def _accept_order_artifacts(
+    *,
+    request_id: int,
+    pdf_path: str,
+    row: int | None,
+    yougile_task_id: str | None,
+    yougile_offer_url: str | None,
+    drawing_path: str | None,
+    drawing_selection: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    operations = await db.get_operation_log(request_id)
+    required_stages = ["contact", "excel", "sheets", "yougile_card", "yougile_pdf"]
+    if drawing_path:
+        required_stages.append("yougile_drawing")
+
+    blockers: list[str] = []
+    warnings: list[str] = []
+    pdf_render: dict[str, Any] = {"checked": False}
+    pdf = Path(pdf_path)
+    if not pdf.exists() or pdf.stat().st_size <= 0:
+        blockers.append(f"missing_pdf:{pdf_path}")
+    else:
+        render_check = _check_pdf_renderable(pdf)
+        pdf_render = render_check["manifest"]
+        if render_check["blocker"]:
+            blockers.append(render_check["blocker"])
+        if render_check["warning"]:
+            warnings.append(render_check["warning"])
+    if row is None:
+        blockers.append("missing_sheets_row")
+    if not yougile_task_id:
+        blockers.append("missing_yougile_task")
+    if not yougile_offer_url:
+        blockers.append("missing_yougile_pdf_url")
+    if drawing_path and not Path(drawing_path).exists():
+        warnings.append(f"drawing_source_missing:{drawing_path}")
+    if drawing_path and not drawing_selection:
+        warnings.append("drawing_selection_missing")
+    if drawing_path and pdf.exists() and pdf.stat().st_size > 0:
+        drawing_visual = _check_drawing_visible_in_pdf(pdf, Path(drawing_path))
+        if drawing_visual["blocker"]:
+            blockers.append(drawing_visual["blocker"])
+        if drawing_visual["warning"]:
+            warnings.append(drawing_visual["warning"])
+    else:
+        drawing_visual = {"manifest": {"checked": False, "reason": "drawing not required"}}
+    excel_artifacts = _read_excel_artifact_manifest(pdf_path)
+    drawing_excel_placement = excel_artifacts.get("drawing_excel_placement")
+    if drawing_path and drawing_excel_placement is None:
+        warnings.append("drawing_excel_manifest_missing")
+    if isinstance(drawing_excel_placement, dict) and drawing_excel_placement.get("inserted") is False:
+        blockers.append(f"drawing_not_inserted_in_excel:{drawing_excel_placement.get('reason', 'unknown')}")
+    if isinstance(drawing_excel_placement, dict) and drawing_excel_placement.get("inserted") is True:
+        placement_blocker = _check_drawing_excel_placement(drawing_excel_placement)
+        if placement_blocker:
+            blockers.append(placement_blocker)
+
+    accepted_stages = {
+        str(item["stage"])
+        for item in operations
+        if item.get("status") in {"completed", "already_exists"}
+    }
+    for stage in required_stages:
+        if stage not in accepted_stages:
+            blockers.append(f"missing_operation:{stage}")
+
+    manifest = {
+        "pdf_path": pdf_path,
+        "sheets_row": row,
+        "yougile_task_id": yougile_task_id,
+        "yougile_offer_url": yougile_offer_url,
+        "drawing_required": bool(drawing_path),
+        "drawing_path": drawing_path,
+        "drawing_selection": drawing_selection,
+        "drawing_visual": drawing_visual["manifest"],
+        "drawing_excel_placement": drawing_excel_placement,
+        "required_stages": required_stages,
+        "accepted_stages": sorted(accepted_stages),
+        "pdf_render": pdf_render,
+    }
+    return {
+        "selected_skills": RUNTIME_ACCEPTANCE_SKILLS,
+        "acceptance_result": "accepted" if not blockers else "needs_rework",
+        "manifest": manifest,
+        "blockers": blockers,
+        "warnings": warnings,
+    }
+
+
+def _read_excel_artifact_manifest(pdf_path: str) -> dict[str, Any]:
+    manifest_path = excel._artifact_manifest_path(pdf_path)
+    if not manifest_path.exists():
+        return {}
+    try:
+        import json
+
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else {}
+    except Exception:
+        logger.warning("Could not read Excel artifact manifest: %s", manifest_path, exc_info=True)
+        return {}
+
+
+def _check_drawing_excel_placement(drawing_excel_placement: dict[str, Any]) -> str | None:
+    placement = drawing_excel_placement.get("placement")
+    anchor = drawing_excel_placement.get("anchor")
+    if not isinstance(placement, dict) or not isinstance(anchor, dict):
+        return "drawing_excel_placement_invalid"
+    try:
+        left = float(placement["left"])
+        top = float(placement["top"])
+        width = float(placement["width"])
+        height = float(placement["height"])
+        anchor_left = float(anchor["left"])
+        anchor_top = float(anchor["top"])
+        anchor_width = float(anchor["width"])
+        anchor_height = float(anchor["height"])
+    except (KeyError, TypeError, ValueError):
+        return "drawing_excel_placement_invalid"
+    if width <= 0 or height <= 0:
+        return "drawing_excel_placement_invalid"
+    tolerance = 1.0
+    if left < anchor_left - tolerance or top < anchor_top - tolerance:
+        return "drawing_excel_placement_outside_anchor"
+    if left + width > anchor_left + anchor_width + tolerance:
+        return "drawing_excel_placement_outside_anchor"
+    if top + height > anchor_top + anchor_height + tolerance:
+        return "drawing_excel_placement_outside_anchor"
+
+    image_ratio = drawing_excel_placement.get("image_aspect_ratio")
+    placement_ratio = drawing_excel_placement.get("placement_aspect_ratio")
+    if image_ratio and placement_ratio:
+        try:
+            image_ratio_float = float(image_ratio)
+            placement_ratio_float = float(placement_ratio)
+        except (TypeError, ValueError):
+            return "drawing_excel_aspect_ratio_invalid"
+        if image_ratio_float > 0:
+            drift = abs(placement_ratio_float - image_ratio_float) / image_ratio_float
+            if drift > 0.05:
+                return "drawing_excel_aspect_ratio_distorted"
+    for zone in drawing_excel_placement.get("forbidden_zones") or []:
+        if not isinstance(zone, dict):
+            continue
+        if _rectangles_overlap(
+            {"left": left, "top": top, "width": width, "height": height},
+            zone,
+        ):
+            zone_name = str(zone.get("name") or "unknown")
+            return f"drawing_overlaps_offer_content:{zone_name}"
+    return None
+
+
+def _rectangles_overlap(first: dict[str, Any], second: dict[str, Any]) -> bool:
+    try:
+        first_left = float(first["left"])
+        first_top = float(first["top"])
+        first_right = first_left + float(first["width"])
+        first_bottom = first_top + float(first["height"])
+        second_left = float(second["left"])
+        second_top = float(second["top"])
+        second_right = second_left + float(second["width"])
+        second_bottom = second_top + float(second["height"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return first_left < second_right and first_right > second_left and first_top < second_bottom and first_bottom > second_top
+
+
+def _check_pdf_renderable(pdf_path: Path) -> dict[str, Any]:
+    if drawing_selector.fitz is None:
+        return {
+            "blocker": None,
+            "warning": "pdf_render_unavailable:PyMuPDF",
+            "manifest": {"checked": False, "reason": "PyMuPDF unavailable"},
+        }
+    try:
+        with drawing_selector.fitz.open(pdf_path) as doc:
+            page_count = int(doc.page_count)
+            if page_count <= 0:
+                return {
+                    "blocker": f"pdf_has_no_pages:{pdf_path}",
+                    "warning": None,
+                    "manifest": {"checked": True, "page_count": page_count, "rendered_first_page": False},
+                }
+            page = doc.load_page(0)
+            pix = page.get_pixmap(matrix=drawing_selector.fitz.Matrix(0.25, 0.25), alpha=False)
+            rendered = pix.width > 0 and pix.height > 0
+            if not rendered:
+                return {
+                    "blocker": f"pdf_first_page_blank_render:{pdf_path}",
+                    "warning": None,
+                    "manifest": {
+                        "checked": True,
+                        "page_count": page_count,
+                        "rendered_first_page": False,
+                        "width": pix.width,
+                        "height": pix.height,
+                    },
+                }
+            return {
+                "blocker": None,
+                "warning": None,
+                "manifest": {
+                    "checked": True,
+                    "page_count": page_count,
+                    "rendered_first_page": True,
+                    "width": pix.width,
+                    "height": pix.height,
+                },
+            }
+    except Exception as exc:
+        return {
+            "blocker": f"pdf_not_renderable:{pdf_path}:{type(exc).__name__}",
+            "warning": None,
+            "manifest": {"checked": True, "rendered_first_page": False, "error": str(exc)},
+        }
+
+
+def _check_drawing_visible_in_pdf(pdf_path: Path, drawing_path: Path) -> dict[str, Any]:
+    if drawing_selector.fitz is None:
+        return {
+            "blocker": None,
+            "warning": "drawing_visual_qa_unavailable:PyMuPDF",
+            "manifest": {"checked": False, "reason": "PyMuPDF unavailable"},
+        }
+    try:
+        from PIL import Image, ImageChops, ImageStat
+    except Exception:
+        return {
+            "blocker": None,
+            "warning": "drawing_visual_qa_unavailable:Pillow",
+            "manifest": {"checked": False, "reason": "Pillow unavailable"},
+        }
+
+    try:
+        with Image.open(drawing_path) as drawing_image:
+            drawing_rgb = drawing_image.convert("RGB")
+    except Exception as exc:
+        return {
+            "blocker": None,
+            "warning": f"drawing_visual_qa_unavailable:drawing_open_failed:{type(exc).__name__}",
+            "manifest": {"checked": False, "reason": str(exc)},
+        }
+
+    try:
+        with drawing_selector.fitz.open(pdf_path) as doc:
+            if int(doc.page_count) <= 0:
+                return {
+                    "blocker": f"drawing_visual_pdf_has_no_pages:{pdf_path}",
+                    "warning": None,
+                    "manifest": {"checked": True, "found": False, "reason": "PDF has no pages"},
+                }
+            page = doc.load_page(0)
+            pix = page.get_pixmap(matrix=drawing_selector.fitz.Matrix(1, 1), alpha=False)
+        page_image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+    except Exception as exc:
+        return {
+            "blocker": None,
+            "warning": f"drawing_visual_qa_unavailable:pdf_render_failed:{type(exc).__name__}",
+            "manifest": {"checked": False, "reason": str(exc)},
+        }
+
+    found, score = _image_contains_thumbnail(page_image, drawing_rgb)
+    manifest = {
+        "checked": True,
+        "found": found,
+        "score": score,
+        "page_size": page_image.size,
+        "drawing_size": drawing_rgb.size,
+    }
+    if not found:
+        return {
+            "blocker": f"drawing_not_visible_in_pdf:{drawing_path}",
+            "warning": None,
+            "manifest": manifest,
+        }
+    return {"blocker": None, "warning": None, "manifest": manifest}
+
+
+def _image_contains_thumbnail(page_image: Any, drawing_image: Any) -> tuple[bool, float | None]:
+    from PIL import Image, ImageChops, ImageStat
+
+    page = page_image.convert("RGB")
+    drawing = drawing_image.convert("RGB")
+    if page.width <= 0 or page.height <= 0 or drawing.width <= 0 or drawing.height <= 0:
+        return False, None
+
+    max_page_side = 900
+    page_scale = min(max_page_side / max(page.width, page.height), 1.0)
+    if page_scale < 1.0:
+        page = page.resize((max(1, int(page.width * page_scale)), max(1, int(page.height * page_scale))))
+
+    drawing_ratio = drawing.width / drawing.height
+    candidate_heights = [
+        int(page.height * ratio)
+        for ratio in (0.12, 0.18, 0.24, 0.32, 0.42, 0.55)
+    ]
+    best_score: float | None = None
+    for height in candidate_heights:
+        width = int(height * drawing_ratio)
+        if width < 8 or height < 8 or width > page.width or height > page.height:
+            continue
+        candidate = drawing.resize((width, height), Image.Resampling.BILINEAR)
+        stride = max(6, min(width, height) // 4)
+        for top in range(0, page.height - height + 1, stride):
+            for left in range(0, page.width - width + 1, stride):
+                crop = page.crop((left, top, left + width, top + height))
+                diff = ImageChops.difference(crop, candidate)
+                stat = ImageStat.Stat(diff)
+                score = float(sum(stat.mean) / len(stat.mean))
+                if best_score is None or score < best_score:
+                    best_score = score
+                if score <= 18.0:
+                    return True, score
+    return False, best_score
 
 
 async def resume_draft(
@@ -1168,6 +1591,17 @@ async def cancel_flow(state: FSMContext) -> dict[str, Any]:
     return {"status": "cancelled_manual", "request_id": request_id}
 
 
+async def _request_was_cancelled(request_id: int) -> bool:
+    request = await db.get_request(request_id)
+    return request is not None and request.get("status") == "cancelled_manual"
+
+
+async def _stop_if_cancelled(request_id: int) -> dict[str, Any] | None:
+    if await _request_was_cancelled(request_id):
+        return {"status": "cancelled_manual", "request_id": request_id}
+    return None
+
+
 async def _run_step(
     user_id: int,
     request_id: int,
@@ -1361,13 +1795,21 @@ async def _send_intake_response(message: Message, result: dict[str, Any]) -> Non
         )
     elif status == "no_draft":
         await message.answer("Незавершённых заявок для восстановления не найдено.")
+    elif status == "cancelled_manual":
+        await message.answer("Заявка отменена. Можно отправить новую заявку.")
     elif status == "error":
-        await _notify_admin(
-            message.bot,
+        acceptance_report = _render_artifact_acceptance_report(result)
+        admin_text = (
             "Ошибка при обработке заявки.\n"
             f"Пользователь: {message.from_user.id}\n"
             f"request_id: {result.get('request_id')}\n"
-            f"Этап: {result.get('error_type')}",
+            f"Этап: {result.get('error_type')}"
+        )
+        if acceptance_report:
+            admin_text = f"{admin_text}\n\n{acceptance_report}"
+        await _notify_admin(
+            message.bot,
+            admin_text,
         )
         kb = InlineKeyboardMarkup(
             inline_keyboard=[[InlineKeyboardButton(text=RETRY_BUTTON_TEXT, callback_data="retry")]]
@@ -1531,7 +1973,7 @@ async def _continue_after_product_choice(
     source_text = str(data.get("pending_product_text") or "").strip()
     request_id = int(data["request_id"])
     if message:
-        await message.answer(_llm_processing_text())
+        await message.answer(_llm_processing_text(), reply_markup=_build_processing_keyboard())
     llm_started_at = time.perf_counter()
     try:
         extracted = await llm.extract_params(source_text, product_type=product.display_name)
@@ -1937,7 +2379,7 @@ async def on_voice(message: Message, bot: Bot, state: FSMContext) -> None:
         return
     if await _offer_resume_if_needed(message, state, text):
         return
-    await message.answer(_llm_processing_text())
+    await message.answer(_llm_processing_text(), reply_markup=_build_processing_keyboard())
     result = await start_intake_flow(
         message.from_user.id,
         text,
@@ -1958,7 +2400,7 @@ async def on_dryrun(message: Message, state: FSMContext) -> None:
         await message.answer("Пример: /dryrun Тип продукта: Короба. Объект: ...")
         return
 
-    await message.answer(_llm_processing_text())
+    await message.answer(_llm_processing_text(), reply_markup=_build_processing_keyboard())
     result = await start_intake_flow(
         message.from_user.id,
         parts[1].strip(),
@@ -2095,7 +2537,7 @@ async def on_text(message: Message, state: FSMContext) -> None:
     await state.update_data(intake_text_parts=[], intake_collect_updated_at=None)
     if await _offer_resume_if_needed(message, state, combined_text):
         return
-    await message.answer(_llm_processing_text())
+    await message.answer(_llm_processing_text(), reply_markup=_build_processing_keyboard())
     result = await start_intake_flow(
         message.from_user.id,
         combined_text,
@@ -2116,6 +2558,17 @@ async def on_cancel_confirm_yes(callback: CallbackQuery, state: FSMContext) -> N
     if callback.message:
         await callback.message.answer("Заявка отменена.")
     await callback.answer("Отменено")
+
+
+@router.callback_query(F.data == "cancel_processing")
+async def on_cancel_processing(callback: CallbackQuery, state: FSMContext) -> None:
+    result = await cancel_flow(state)
+    if callback.message:
+        if result["status"] == "cancelled_manual":
+            await callback.message.answer("Заявка отменена. Можно отправить новую заявку.")
+        else:
+            await callback.message.answer("Активная заявка для отмены не найдена.")
+    await callback.answer("Отменено" if result["status"] == "cancelled_manual" else "Не найдена")
 
 
 @router.callback_query(IntakeForm.waiting_cancel_confirm, F.data == "cancel_confirm_no")

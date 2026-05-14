@@ -616,8 +616,13 @@ def test_insert_drawing_uses_balcony_fallback_area_when_no_placeholder(caplog):
 
 def test_insert_drawing_uses_named_range_when_present():
     workbook = DummyWorkbook()
+    content_zone = workbook.sheets["КП"].range("ВАЖНЫЙ_КОНТЕНТ_КП")
+    content_zone.left = 40
+    content_zone.top = 50
+    content_zone.width = 100
+    content_zone.height = 80
 
-    excel._insert_drawing(workbook, "data/temp/drawing.jpg")
+    manifest = excel._insert_drawing(workbook, "data/temp/drawing.jpg")
 
     assert workbook.sheets["КП"].pictures.added == [
         (
@@ -630,6 +635,21 @@ def test_insert_drawing_uses_named_range_when_present():
             },
         )
     ]
+    assert manifest["inserted"] is True
+    assert manifest["placement"] == {
+        "left": 13.0,
+        "top": 14.0,
+        "width": 276.0,
+        "height": 176.0,
+    }
+    assert manifest["placement_aspect_ratio"] == 276.0 / 176.0
+    assert {
+        "name": "ВАЖНЫЙ_КОНТЕНТ_КП",
+        "left": 40.0,
+        "top": 50.0,
+        "width": 100.0,
+        "height": 80.0,
+    } in manifest["forbidden_zones"]
 
 
 def test_fit_drawing_to_anchor_preserves_aspect_ratio(monkeypatch):
@@ -648,6 +668,19 @@ def test_fit_drawing_to_anchor_preserves_aspect_ratio(monkeypatch):
         "width": 360.0,
         "height": 180.0,
     }
+
+
+def test_write_artifact_manifest_records_drawing_placement(tmp_path):
+    pdf_path = tmp_path / "offer.pdf"
+    excel._write_artifact_manifest(
+        pdf_path,
+        {"inserted": True, "placement": {"left": 1.0, "top": 2.0, "width": 3.0, "height": 4.0}},
+    )
+
+    manifest_path = excel._artifact_manifest_path(pdf_path)
+
+    assert manifest_path.exists()
+    assert '"drawing_excel_placement"' in manifest_path.read_text(encoding="utf-8")
 
 
 @pytest.mark.asyncio

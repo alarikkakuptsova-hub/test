@@ -1,6 +1,7 @@
 ﻿from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import subprocess
 import sys
@@ -127,14 +128,16 @@ def _fill_sync(
         try:
             _fill_params(workbook, product_type, params)
             _write_order_meta(workbook, product_type, order_meta or {})
+            drawing_manifest: dict[str, Any] | None = None
             prepared_drawing, temp_asset = _prepare_drawing_asset(drawing_path)
             try:
                 if prepared_drawing:
-                    _insert_drawing(workbook, prepared_drawing, product_type)
+                    drawing_manifest = _insert_drawing(workbook, prepared_drawing, product_type)
             finally:
                 if temp_asset is not None and temp_asset.exists():
                     temp_asset.unlink()
             workbook.sheets["КП"].api.ExportAsFixedFormat(0, str(output_path))
+            _write_artifact_manifest(output_path, drawing_manifest)
         finally:
             workbook.api.Close(SaveChanges=False)
     finally:
@@ -459,13 +462,19 @@ def _first_row_after_storage_block(sheet: Any, storage_row: int) -> int:
     return row
 
 
-def _insert_drawing(workbook: Any, drawing_path: str, product_type: str | None = None) -> None:
+def _insert_drawing(workbook: Any, drawing_path: str, product_type: str | None = None) -> dict[str, Any]:
     sheet = workbook.sheets["КП"]
     anchor = _find_drawing_anchor(sheet, product_type)
     if anchor is None:
         logger.warning("Skipping drawing insertion: workbook has no drawing placeholder")
-        return
+        return {
+            "inserted": False,
+            "reason": "drawing_anchor_missing",
+            "drawing_path": drawing_path,
+            "product_type": product_type,
+        }
     placement = _fit_drawing_to_anchor(drawing_path, anchor)
+    image_size = _drawing_image_size(drawing_path)
     sheet.pictures.add(
         drawing_path,
         left=placement["left"],
@@ -473,6 +482,43 @@ def _insert_drawing(workbook: Any, drawing_path: str, product_type: str | None =
         width=placement["width"],
         height=placement["height"],
     )
+    return {
+        "inserted": True,
+        "drawing_path": drawing_path,
+        "product_type": product_type,
+        "placement": placement,
+        "image_size": image_size,
+        "image_aspect_ratio": (image_size[0] / image_size[1]) if image_size and image_size[1] else None,
+        "placement_aspect_ratio": (
+            placement["width"] / placement["height"] if placement["height"] else None
+        ),
+        "anchor": {
+            "left": float(anchor.left),
+            "top": float(anchor.top),
+            "width": float(anchor.width),
+            "height": float(anchor.height),
+        },
+        "forbidden_zones": _drawing_forbidden_zones(sheet),
+    }
+
+
+def _drawing_forbidden_zones(sheet: Any) -> list[dict[str, float]]:
+    zones: list[dict[str, float]] = []
+    for range_name in ("ВАЖНЫЙ_КОНТЕНТ_КП", "ТАБЛИЦА_КП", "OFFER_CONTENT_ZONE"):
+        try:
+            zone = sheet.range(range_name)
+        except Exception:
+            continue
+        zones.append(
+            {
+                "name": range_name,
+                "left": float(zone.left),
+                "top": float(zone.top),
+                "width": float(zone.width),
+                "height": float(zone.height),
+            }
+        )
+    return zones
 
 
 def _find_drawing_anchor(sheet: Any, product_type: str | None = None) -> Any | None:
@@ -523,6 +569,20 @@ def _fit_drawing_to_anchor(drawing_path: str, anchor: Any, padding: float = 12.0
         "width": width,
         "height": height,
     }
+
+
+def _artifact_manifest_path(output_pdf: str | Path) -> Path:
+    return Path(output_pdf).with_suffix(".artifacts.json")
+
+
+def _write_artifact_manifest(output_pdf: str | Path, drawing_manifest: dict[str, Any] | None) -> None:
+    if drawing_manifest is None:
+        return
+    manifest_path = _artifact_manifest_path(output_pdf)
+    manifest_path.write_text(
+        json.dumps({"drawing_excel_placement": drawing_manifest}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
 
 
 def _drawing_image_size(drawing_path: str) -> tuple[int, int] | None:

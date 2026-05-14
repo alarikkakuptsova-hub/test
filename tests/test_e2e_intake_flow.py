@@ -7,6 +7,21 @@ from bot import db
 from bot.handlers import intake
 
 
+def _write_valid_pdf(path: Path, text: str = "test offer") -> None:
+    if intake.drawing_selector.fitz is None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"%PDF-1.4 renderer-unavailable-fallback")
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    doc = intake.drawing_selector.fitz.open()
+    try:
+        page = doc.new_page()
+        page.insert_text((72, 72), text)
+        doc.save(path)
+    finally:
+        doc.close()
+
+
 class DummyState:
     def __init__(self):
         self.data = {}
@@ -48,8 +63,7 @@ async def test_e2e_text_to_offer_with_mocked_external_writes(monkeypatch):
 
     async def fake_fill_and_export(product_type, params, drawing_path, output_pdf, order_meta):
         calls.append(("excel", product_type, dict(params), dict(order_meta)))
-        Path(output_pdf).parent.mkdir(parents=True, exist_ok=True)
-        Path(output_pdf).write_bytes(b"%PDF-1.4 test")
+        _write_valid_pdf(Path(output_pdf))
 
     async def fake_write_kp_date(object_name, contact_name, product_type, params, delivery_city, request_id=None):
         calls.append(("sheets", object_name, contact_name, product_type, dict(params), delivery_city, request_id))

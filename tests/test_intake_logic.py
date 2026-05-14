@@ -11,6 +11,64 @@ from bot.products import registry
 from bot.states import IntakeForm
 
 
+def _write_valid_pdf(path: Path, text: str = "test offer") -> None:
+    if intake.drawing_selector.fitz is None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"%PDF-1.4 renderer-unavailable-fallback")
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    doc = intake.drawing_selector.fitz.open()
+    try:
+        page = doc.new_page()
+        page.insert_text((72, 72), text)
+        doc.save(path)
+    finally:
+        doc.close()
+
+
+def _write_png(path: Path, color: tuple[int, int, int], size: tuple[int, int] = (24, 24)) -> None:
+    try:
+        from PIL import Image
+    except Exception:
+        pytest.skip("Pillow is unavailable")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", size, color).save(path)
+
+
+def _fake_fitz_for_page_image(page_image):
+    class FakePixmap:
+        width = page_image.width
+        height = page_image.height
+        samples = page_image.convert("RGB").tobytes()
+
+    class FakePage:
+        def get_pixmap(self, *args, **kwargs):
+            return FakePixmap()
+
+    class FakeDoc:
+        page_count = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def load_page(self, index):
+            return FakePage()
+
+    class FakeFitz:
+        class Matrix:
+            def __init__(self, *_args):
+                pass
+
+        @staticmethod
+        def open(_path):
+            return FakeDoc()
+
+    return FakeFitz
+
+
 class DummyState:
     def __init__(self):
         self.data = {}
@@ -308,6 +366,78 @@ async def test_cancel_without_active_request_returns_no_active():
 
 
 @pytest.mark.asyncio
+async def test_processing_notification_has_cancel_button():
+    message = DummyMessage()
+
+    await intake._make_notify(message)()
+
+    assert message.answers[0][0] == intake.CALCULATING_TEXT
+    keyboard = message.answers[0][1]['reply_markup']
+    button = keyboard.inline_keyboard[0][0]
+    assert button.text == intake.CANCEL_PROCESSING_TEXT
+    assert button.callback_data == 'cancel_processing'
+
+
+@pytest.mark.asyncio
+async def test_cancel_processing_callback_clears_active_request():
+    state = DummyState()
+    request_id = await db.create_request(user_id=5)
+    await state.update_data(request_id=request_id)
+    message = DummyMessage(user_id=5)
+    callback = DummyCallback('cancel_processing', message=message, user_id=5)
+
+    await intake.on_cancel_processing(callback, state)
+    request = await db.get_request(request_id)
+
+    assert request['status'] == 'cancelled_manual'
+    assert state.data == {}
+    assert 'Заявка отменена' in message.answers[0][0]
+    assert callback.answers == [('Отменено', {})]
+
+
+@pytest.mark.asyncio
+async def test_continue_after_params_stops_when_cancelled_during_processing(monkeypatch):
+    state = DummyState()
+    request_id = await db.create_request(user_id=5)
+    await state.update_data(
+        request_id=request_id,
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        params={'длина': '2000'},
+        client_name='ООО Ромашка',
+        client_phone='+79990000000',
+        object_name='ЖК Тест',
+        quantity=1,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+        defaults_confirmed=True,
+        drawing_path=None,
+    )
+    monkeypatch.setattr(
+        intake.excel,
+        'check_excel_available',
+        lambda product_type: intake.excel.ExcelAvailability(True),
+    )
+    excel_calls = []
+
+    async def fake_contact(*args):
+        await intake.cancel_flow(state)
+        return 9
+
+    async def fake_excel(*args):
+        excel_calls.append(args)
+
+    monkeypatch.setattr(intake, '_get_or_create_contact_id', fake_contact)
+    monkeypatch.setattr(intake.excel, 'fill_and_export', fake_excel)
+
+    result = await intake.continue_after_params(5, state)
+    request = await db.get_request(request_id)
+
+    assert result == {'status': 'cancelled_manual', 'request_id': request_id}
+    assert request['status'] == 'cancelled_manual'
+    assert excel_calls == []
+
+
+@pytest.mark.asyncio
 async def test_drawing_without_text_enters_pending_state():
     state = DummyState()
 
@@ -325,7 +455,7 @@ async def test_continue_after_collection_requests_defaults_confirmation():
         params={'длина': '2000'},
         client_name='ООО Ромашка',
         client_phone='+79990000000',
-        object_name='ЖК Тест',
+        object_name='ЖК Acceptance Missing Pdf',
         quantity=5,
         delivery_date='20.05.2026',
         delivery_city='Хабаровск',
@@ -1338,8 +1468,7 @@ async def test_retry_after_partial_external_success_reuses_completed_stages(monk
 
     async def fake_excel(product_type, params, drawing_path, output_pdf, order_meta):
         calls.append('excel')
-        Path(output_pdf).parent.mkdir(parents=True, exist_ok=True)
-        Path(output_pdf).write_bytes(b'%PDF-1.4 retry-test')
+        _write_valid_pdf(Path(output_pdf), "retry-test")
 
     async def fake_sheets(*args):
         calls.append('sheets')
@@ -1382,6 +1511,458 @@ async def test_retry_after_partial_external_success_reuses_completed_stages(monk
         ('yougile_card', 'skipped', 'task-123'),
         ('yougile_pdf', 'completed', 'https://example.test/kp.pdf'),
     ]
+
+
+@pytest.mark.asyncio
+async def test_artifact_acceptance_blocks_completed_status_when_pdf_is_missing(monkeypatch):
+    state = DummyState()
+    request_id = await db.create_request(user_id=5)
+    await state.update_data(
+        request_id=request_id,
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        params={'длина': '2000'},
+        client_name='ООО Ромашка',
+        client_phone='+79990000000',
+        object_name='ЖК Тест',
+        quantity=1,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+        defaults_confirmed=True,
+        drawing_path=None,
+    )
+    monkeypatch.setattr(intake.contacts, 'search_contact', lambda name: _async_value({'id': 9}))
+    monkeypatch.setattr(
+        intake.excel,
+        'check_excel_available',
+        lambda product_type: intake.excel.ExcelAvailability(True),
+    )
+    pdf_path = Path(intake._build_offer_pdf_path(await state.get_data(), request_id))
+    if pdf_path.exists():
+        pdf_path.unlink()
+
+    monkeypatch.setattr(intake.excel, 'fill_and_export', lambda *args: _async_value(None))
+    monkeypatch.setattr(intake.sheets, 'write_kp_date', lambda *args: _async_value(12))
+    monkeypatch.setattr(intake.yougile, 'create_card', lambda *args: _async_value('task-123'))
+    monkeypatch.setattr(intake.yougile, 'attach_offer_pdf', lambda *args: _async_value('https://example.test/kp.pdf'))
+
+    result = await intake.continue_after_params(5, state)
+    requests = await db.get_requests_for_report(__import__('datetime').date.today(), __import__('datetime').date.today())
+
+    assert result['status'] == 'error'
+    assert result['error_type'] == 'artifact_acceptance'
+    assert result['acceptance_result'] == 'needs_rework'
+    assert 'artifact-acceptance-qa' in result['selected_skills']
+    assert any(blocker.startswith('missing_pdf:') for blocker in result['blockers'])
+    assert requests[0]['status'] == 'error'
+
+
+@pytest.mark.asyncio
+async def test_retry_after_artifact_acceptance_gap_regenerates_pdf_only(monkeypatch):
+    state = DummyState()
+    request_id = await db.create_request(user_id=5)
+    await state.update_data(
+        request_id=request_id,
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        params={'длина': '2000'},
+        client_name='ООО Ромашка',
+        client_phone='+79990000000',
+        object_name='ЖК Acceptance Retry',
+        quantity=1,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+        defaults_confirmed=True,
+        drawing_path=None,
+    )
+    monkeypatch.setattr(intake.contacts, 'search_contact', lambda name: _async_value({'id': 9}))
+    monkeypatch.setattr(
+        intake.excel,
+        'check_excel_available',
+        lambda product_type: intake.excel.ExcelAvailability(True),
+    )
+    pdf_path = Path(intake._build_offer_pdf_path(await state.get_data(), request_id))
+    if pdf_path.exists():
+        pdf_path.unlink()
+
+    calls: list[str] = []
+    excel_attempts = 0
+
+    async def fake_excel(product_type, params, drawing_path, output_pdf, order_meta):
+        nonlocal excel_attempts
+        excel_attempts += 1
+        calls.append('excel')
+        if excel_attempts == 2:
+            _write_valid_pdf(Path(output_pdf), "retry-acceptance")
+
+    async def fake_sheets(*args):
+        calls.append('sheets')
+        return 12
+
+    async def fake_card(*args):
+        calls.append('yougile_card')
+        return 'task-123'
+
+    async def fake_pdf(*args):
+        calls.append('yougile_pdf')
+        return 'https://example.test/kp.pdf'
+
+    monkeypatch.setattr(intake.excel, 'fill_and_export', fake_excel)
+    monkeypatch.setattr(intake.sheets, 'write_kp_date', fake_sheets)
+    monkeypatch.setattr(intake.yougile, 'create_card', fake_card)
+    monkeypatch.setattr(intake.yougile, 'attach_offer_pdf', fake_pdf)
+
+    try:
+        first = await intake.continue_after_params(5, state)
+        second = await intake.continue_after_params(5, state)
+        operations = await db.get_operation_log(request_id)
+
+        assert first['status'] == 'error'
+        assert first['error_type'] == 'artifact_acceptance'
+        assert any(blocker.startswith('missing_pdf:') for blocker in first['blockers'])
+        assert second['status'] == 'completed'
+        assert second['acceptance_result'] == 'accepted'
+        assert pdf_path.exists()
+        assert calls == ['excel', 'sheets', 'yougile_card', 'yougile_pdf', 'excel']
+        assert [(item['stage'], item['status'], item['external_id']) for item in operations] == [
+            ('contact', 'completed', '9'),
+            ('excel', 'completed', None),
+            ('sheets', 'completed', '12'),
+            ('yougile_card', 'completed', 'task-123'),
+            ('yougile_pdf', 'completed', 'https://example.test/kp.pdf'),
+            ('contact', 'skipped', '9'),
+            ('excel', 'completed', None),
+            ('sheets', 'skipped', '12'),
+            ('yougile_card', 'skipped', 'task-123'),
+            ('yougile_pdf', 'skipped', 'https://example.test/kp.pdf'),
+        ]
+    finally:
+        if pdf_path.exists():
+            pdf_path.unlink()
+
+
+@pytest.mark.asyncio
+async def test_artifact_acceptance_requires_drawing_upload_when_drawing_exists(tmp_path):
+    request_id = await db.create_request(user_id=5)
+    pdf_path = tmp_path / 'offer.pdf'
+    drawing_path = tmp_path / 'drawing.png'
+    _write_valid_pdf(pdf_path, "artifact-test")
+    drawing_path.write_bytes(b'drawing')
+    for stage in ('contact', 'excel', 'sheets', 'yougile_card', 'yougile_pdf'):
+        await db.log_operation(request_id, stage, 'completed', external_id=f'{stage}-id')
+
+    result = await intake._accept_order_artifacts(
+        request_id=request_id,
+        pdf_path=str(pdf_path),
+        row=12,
+        yougile_task_id='task-123',
+        yougile_offer_url='https://example.test/kp.pdf',
+        drawing_path=str(drawing_path),
+        drawing_selection={'selected_image_path': str(drawing_path), 'source_path': str(drawing_path)},
+    )
+
+    assert result['acceptance_result'] == 'needs_rework'
+    assert 'missing_operation:yougile_drawing' in result['blockers']
+    assert result['manifest']['drawing_required'] is True
+    assert result['manifest']['drawing_selection']['selected_image_path'] == str(drawing_path)
+
+
+@pytest.mark.asyncio
+async def test_artifact_acceptance_warns_when_drawing_selection_is_missing(tmp_path):
+    request_id = await db.create_request(user_id=5)
+    pdf_path = tmp_path / 'offer.pdf'
+    drawing_path = tmp_path / 'drawing.png'
+    _write_valid_pdf(pdf_path, "artifact-test")
+    drawing_path.write_bytes(b'drawing')
+    for stage in ('contact', 'excel', 'sheets', 'yougile_card', 'yougile_pdf', 'yougile_drawing'):
+        await db.log_operation(request_id, stage, 'completed', external_id=f'{stage}-id')
+
+    result = await intake._accept_order_artifacts(
+        request_id=request_id,
+        pdf_path=str(pdf_path),
+        row=12,
+        yougile_task_id='task-123',
+        yougile_offer_url='https://example.test/kp.pdf',
+        drawing_path=str(drawing_path),
+    )
+
+    assert result['acceptance_result'] == 'accepted'
+    assert 'drawing_selection_missing' in result['warnings']
+    assert result['manifest']['drawing_selection'] is None
+
+
+@pytest.mark.asyncio
+async def test_artifact_acceptance_reads_excel_drawing_manifest(tmp_path):
+    request_id = await db.create_request(user_id=5)
+    pdf_path = tmp_path / 'offer.pdf'
+    drawing_path = tmp_path / 'drawing.png'
+    _write_valid_pdf(pdf_path, "artifact-test")
+    _write_png(drawing_path, (220, 30, 30))
+    intake.excel._write_artifact_manifest(
+        pdf_path,
+        {
+            'inserted': True,
+            'placement': {'left': 1.0, 'top': 2.0, 'width': 100.0, 'height': 50.0},
+            'anchor': {'left': 0.0, 'top': 0.0, 'width': 200.0, 'height': 100.0},
+            'image_aspect_ratio': 2.0,
+            'placement_aspect_ratio': 2.0,
+        },
+    )
+    for stage in ('contact', 'excel', 'sheets', 'yougile_card', 'yougile_pdf', 'yougile_drawing'):
+        await db.log_operation(request_id, stage, 'completed', external_id=f'{stage}-id')
+
+    result = await intake._accept_order_artifacts(
+        request_id=request_id,
+        pdf_path=str(pdf_path),
+        row=12,
+        yougile_task_id='task-123',
+        yougile_offer_url='https://example.test/kp.pdf',
+        drawing_path=str(drawing_path),
+        drawing_selection={'selected_image_path': str(drawing_path), 'source_path': str(drawing_path)},
+    )
+
+    assert result['acceptance_result'] == 'accepted'
+    assert result['manifest']['drawing_excel_placement']['inserted'] is True
+    assert 'drawing_excel_manifest_missing' not in result['warnings']
+
+
+@pytest.mark.asyncio
+async def test_artifact_acceptance_blocks_when_excel_did_not_insert_drawing(tmp_path):
+    request_id = await db.create_request(user_id=5)
+    pdf_path = tmp_path / 'offer.pdf'
+    drawing_path = tmp_path / 'drawing.png'
+    _write_valid_pdf(pdf_path, "artifact-test")
+    _write_png(drawing_path, (220, 30, 30))
+    intake.excel._write_artifact_manifest(
+        pdf_path,
+        {'inserted': False, 'reason': 'drawing_anchor_missing'},
+    )
+    for stage in ('contact', 'excel', 'sheets', 'yougile_card', 'yougile_pdf', 'yougile_drawing'):
+        await db.log_operation(request_id, stage, 'completed', external_id=f'{stage}-id')
+
+    result = await intake._accept_order_artifacts(
+        request_id=request_id,
+        pdf_path=str(pdf_path),
+        row=12,
+        yougile_task_id='task-123',
+        yougile_offer_url='https://example.test/kp.pdf',
+        drawing_path=str(drawing_path),
+        drawing_selection={'selected_image_path': str(drawing_path), 'source_path': str(drawing_path)},
+    )
+
+    assert result['acceptance_result'] == 'needs_rework'
+    assert 'drawing_not_inserted_in_excel:drawing_anchor_missing' in result['blockers']
+
+
+@pytest.mark.asyncio
+async def test_artifact_acceptance_blocks_when_drawing_overlaps_offer_content(tmp_path):
+    request_id = await db.create_request(user_id=5)
+    pdf_path = tmp_path / 'offer.pdf'
+    drawing_path = tmp_path / 'drawing.png'
+    _write_valid_pdf(pdf_path, "artifact-test")
+    _write_png(drawing_path, (220, 30, 30))
+    intake.excel._write_artifact_manifest(
+        pdf_path,
+        {
+            'inserted': True,
+            'placement': {'left': 20.0, 'top': 30.0, 'width': 200.0, 'height': 100.0},
+            'anchor': {'left': 10.0, 'top': 20.0, 'width': 300.0, 'height': 200.0},
+            'image_aspect_ratio': 2.0,
+            'placement_aspect_ratio': 2.0,
+            'forbidden_zones': [
+                {'name': 'ТАБЛИЦА_КП', 'left': 100.0, 'top': 60.0, 'width': 80.0, 'height': 80.0}
+            ],
+        },
+    )
+    for stage in ('contact', 'excel', 'sheets', 'yougile_card', 'yougile_pdf', 'yougile_drawing'):
+        await db.log_operation(request_id, stage, 'completed', external_id=f'{stage}-id')
+
+    result = await intake._accept_order_artifacts(
+        request_id=request_id,
+        pdf_path=str(pdf_path),
+        row=12,
+        yougile_task_id='task-123',
+        yougile_offer_url='https://example.test/kp.pdf',
+        drawing_path=str(drawing_path),
+        drawing_selection={'selected_image_path': str(drawing_path), 'source_path': str(drawing_path)},
+    )
+
+    assert result['acceptance_result'] == 'needs_rework'
+    assert 'drawing_overlaps_offer_content:ТАБЛИЦА_КП' in result['blockers']
+
+
+def test_drawing_excel_placement_accepts_centered_aspect_preserving_placement():
+    result = intake._check_drawing_excel_placement(
+        {
+            'inserted': True,
+            'placement': {'left': 20.0, 'top': 30.0, 'width': 200.0, 'height': 100.0},
+            'anchor': {'left': 10.0, 'top': 20.0, 'width': 300.0, 'height': 200.0},
+            'image_aspect_ratio': 2.0,
+            'placement_aspect_ratio': 2.0,
+        }
+    )
+
+    assert result is None
+
+
+def test_drawing_excel_placement_blocks_outside_anchor_and_distortion():
+    outside = intake._check_drawing_excel_placement(
+        {
+            'inserted': True,
+            'placement': {'left': 20.0, 'top': 30.0, 'width': 400.0, 'height': 100.0},
+            'anchor': {'left': 10.0, 'top': 20.0, 'width': 300.0, 'height': 200.0},
+            'image_aspect_ratio': 4.0,
+            'placement_aspect_ratio': 4.0,
+        }
+    )
+    distorted = intake._check_drawing_excel_placement(
+        {
+            'inserted': True,
+            'placement': {'left': 20.0, 'top': 30.0, 'width': 200.0, 'height': 100.0},
+            'anchor': {'left': 10.0, 'top': 20.0, 'width': 300.0, 'height': 200.0},
+            'image_aspect_ratio': 1.0,
+            'placement_aspect_ratio': 2.0,
+        }
+    )
+
+    assert outside == 'drawing_excel_placement_outside_anchor'
+    assert distorted == 'drawing_excel_aspect_ratio_distorted'
+
+
+def test_drawing_excel_placement_blocks_forbidden_zone_overlap():
+    result = intake._check_drawing_excel_placement(
+        {
+            'inserted': True,
+            'placement': {'left': 20.0, 'top': 30.0, 'width': 200.0, 'height': 100.0},
+            'anchor': {'left': 10.0, 'top': 20.0, 'width': 300.0, 'height': 200.0},
+            'image_aspect_ratio': 2.0,
+            'placement_aspect_ratio': 2.0,
+            'forbidden_zones': [
+                {'name': 'ТАБЛИЦА_КП', 'left': 100.0, 'top': 60.0, 'width': 80.0, 'height': 80.0}
+            ],
+        }
+    )
+
+    assert result == 'drawing_overlaps_offer_content:ТАБЛИЦА_КП'
+
+
+@pytest.mark.asyncio
+async def test_artifact_acceptance_accepts_visible_drawing_in_pdf(monkeypatch, tmp_path):
+    try:
+        from PIL import Image
+    except Exception:
+        pytest.skip("Pillow is unavailable")
+    request_id = await db.create_request(user_id=5)
+    pdf_path = tmp_path / 'offer.pdf'
+    drawing_path = tmp_path / 'drawing.png'
+    pdf_path.write_bytes(b'%PDF-1.4 fake-rendered')
+    _write_png(drawing_path, (220, 30, 30))
+    page_image = Image.new("RGB", (100, 100), (255, 255, 255))
+    drawing_image = Image.open(drawing_path).convert("RGB")
+    page_image.paste(drawing_image, (30, 30))
+    monkeypatch.setattr(intake.drawing_selector, 'fitz', _fake_fitz_for_page_image(page_image))
+    for stage in ('contact', 'excel', 'sheets', 'yougile_card', 'yougile_pdf', 'yougile_drawing'):
+        await db.log_operation(request_id, stage, 'completed', external_id=f'{stage}-id')
+
+    result = await intake._accept_order_artifacts(
+        request_id=request_id,
+        pdf_path=str(pdf_path),
+        row=12,
+        yougile_task_id='task-123',
+        yougile_offer_url='https://example.test/kp.pdf',
+        drawing_path=str(drawing_path),
+        drawing_selection={'selected_image_path': str(drawing_path), 'source_path': str(drawing_path)},
+    )
+
+    assert result['acceptance_result'] == 'accepted'
+    assert result['manifest']['drawing_visual']['checked'] is True
+    assert result['manifest']['drawing_visual']['found'] is True
+
+
+@pytest.mark.asyncio
+async def test_artifact_acceptance_blocks_when_drawing_is_not_visible_in_pdf(monkeypatch, tmp_path):
+    try:
+        from PIL import Image
+    except Exception:
+        pytest.skip("Pillow is unavailable")
+    request_id = await db.create_request(user_id=5)
+    pdf_path = tmp_path / 'offer.pdf'
+    drawing_path = tmp_path / 'drawing.png'
+    pdf_path.write_bytes(b'%PDF-1.4 fake-rendered')
+    _write_png(drawing_path, (220, 30, 30))
+    page_image = Image.new("RGB", (100, 100), (255, 255, 255))
+    monkeypatch.setattr(intake.drawing_selector, 'fitz', _fake_fitz_for_page_image(page_image))
+    for stage in ('contact', 'excel', 'sheets', 'yougile_card', 'yougile_pdf', 'yougile_drawing'):
+        await db.log_operation(request_id, stage, 'completed', external_id=f'{stage}-id')
+
+    result = await intake._accept_order_artifacts(
+        request_id=request_id,
+        pdf_path=str(pdf_path),
+        row=12,
+        yougile_task_id='task-123',
+        yougile_offer_url='https://example.test/kp.pdf',
+        drawing_path=str(drawing_path),
+        drawing_selection={'selected_image_path': str(drawing_path), 'source_path': str(drawing_path)},
+    )
+
+    assert result['acceptance_result'] == 'needs_rework'
+    assert any(blocker.startswith('drawing_not_visible_in_pdf:') for blocker in result['blockers'])
+    assert result['manifest']['drawing_visual']['checked'] is True
+    assert result['manifest']['drawing_visual']['found'] is False
+
+
+@pytest.mark.asyncio
+async def test_artifact_acceptance_blocks_unrenderable_pdf(monkeypatch, tmp_path):
+    class BrokenFitz:
+        class Matrix:
+            def __init__(self, *_args):
+                pass
+
+        @staticmethod
+        def open(_path):
+            raise ValueError("broken pdf")
+
+    monkeypatch.setattr(intake.drawing_selector, 'fitz', BrokenFitz)
+    request_id = await db.create_request(user_id=5)
+    pdf_path = tmp_path / 'broken.pdf'
+    pdf_path.write_bytes(b'%PDF-1.4 broken')
+    for stage in ('contact', 'excel', 'sheets', 'yougile_card', 'yougile_pdf'):
+        await db.log_operation(request_id, stage, 'completed', external_id=f'{stage}-id')
+
+    result = await intake._accept_order_artifacts(
+        request_id=request_id,
+        pdf_path=str(pdf_path),
+        row=12,
+        yougile_task_id='task-123',
+        yougile_offer_url='https://example.test/kp.pdf',
+        drawing_path=None,
+    )
+
+    assert result['acceptance_result'] == 'needs_rework'
+    assert any(blocker.startswith('pdf_not_renderable:') for blocker in result['blockers'])
+    assert result['manifest']['pdf_render']['checked'] is True
+    assert result['manifest']['pdf_render']['rendered_first_page'] is False
+
+
+@pytest.mark.asyncio
+async def test_artifact_acceptance_warns_when_pdf_renderer_is_unavailable(monkeypatch, tmp_path):
+    monkeypatch.setattr(intake.drawing_selector, 'fitz', None)
+    request_id = await db.create_request(user_id=5)
+    pdf_path = tmp_path / 'offer.pdf'
+    pdf_path.write_bytes(b'%PDF-1.4 renderer-unavailable')
+    for stage in ('contact', 'excel', 'sheets', 'yougile_card', 'yougile_pdf'):
+        await db.log_operation(request_id, stage, 'completed', external_id=f'{stage}-id')
+
+    result = await intake._accept_order_artifacts(
+        request_id=request_id,
+        pdf_path=str(pdf_path),
+        row=12,
+        yougile_task_id='task-123',
+        yougile_offer_url='https://example.test/kp.pdf',
+        drawing_path=None,
+    )
+
+    assert result['acceptance_result'] == 'accepted'
+    assert 'pdf_render_unavailable:PyMuPDF' in result['warnings']
+    assert result['manifest']['pdf_render']['checked'] is False
 
 
 @pytest.mark.asyncio
@@ -1604,7 +2185,10 @@ async def test_resume_draft_restores_state_and_continues(monkeypatch):
         'check_excel_available',
         lambda product_type: intake.excel.ExcelAvailability(True),
     )
-    monkeypatch.setattr(intake.excel, 'fill_and_export', lambda *args: _async_value(None))
+    async def fake_resume_excel(product_type, params, drawing_path, output_pdf, order_meta):
+        _write_valid_pdf(Path(output_pdf), "resume-test")
+
+    monkeypatch.setattr(intake.excel, 'fill_and_export', fake_resume_excel)
     monkeypatch.setattr(intake.sheets, 'write_kp_date', lambda *args: _async_value(12))
     monkeypatch.setattr(intake.yougile, 'create_card', lambda *args: _async_value('task-123'))
     monkeypatch.setattr(intake.yougile, 'attach_offer_pdf', lambda *args: _async_value('https://example.test/kp.pdf'))
@@ -1699,23 +2283,28 @@ async def test_completed_response_sends_pdf_when_file_exists():
     message = DummyMessage()
     pdf_path = Path.cwd() / 'data' / 'temp' / 'test-intake-offer.pdf'
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
-    pdf_path.write_bytes(b'%PDF-1.4 test')
+    _write_valid_pdf(pdf_path)
     try:
         await intake._send_intake_response(
             message,
             {
                 'status': 'completed',
                 'pdf_path': str(pdf_path),
+                'request_id': 55,
                 'row': 112,
                 'yougile_task_id': 'task-123',
                 'yougile_offer_url': 'https://example.test/kp.pdf',
+                'acceptance_result': 'accepted',
             },
         )
 
         assert len(message.documents) == 1
         assert 'КП' in message.documents[0][1]
+        assert 'request_id: 55' in message.documents[0][1]
+        assert 'строка 112' in message.documents[0][1]
         assert 'CRM' in message.documents[0][1]
         assert 'менеджеру' in message.documents[0][1]
+        assert 'Артефакты проверены оркестратором' in message.documents[0][1]
         assert message.answers == []
     finally:
         if pdf_path.exists():
@@ -1752,6 +2341,33 @@ async def test_nonstandard_response_notifies_admin():
     assert len(message.answers) == 1
     assert len(message.bot.sent_messages) == 1
     assert 'Нестандартная заявка требует внимания' in message.bot.sent_messages[0][1]
+
+
+@pytest.mark.asyncio
+async def test_artifact_acceptance_error_notifies_admin_with_blockers():
+    message = DummyMessage(user_id=7)
+
+    await intake._send_intake_response(
+        message,
+        {
+            'status': 'error',
+            'request_id': 55,
+            'error_type': 'artifact_acceptance',
+            'selected_skills': ('intake-field-extraction', 'artifact-acceptance-qa'),
+            'acceptance_result': 'needs_rework',
+            'blockers': ['missing_pdf:data/temp/offer.pdf'],
+            'warnings': ['drawing_source_missing:data/temp/drawing.png'],
+        },
+    )
+
+    assert len(message.answers) == 1
+    assert len(message.bot.sent_messages) == 1
+    admin_text = message.bot.sent_messages[0][1]
+    assert 'Этап: artifact_acceptance' in admin_text
+    assert 'Acceptance result: needs_rework' in admin_text
+    assert 'Selected skills: intake-field-extraction, artifact-acceptance-qa' in admin_text
+    assert '- missing_pdf:data/temp/offer.pdf' in admin_text
+    assert '- drawing_source_missing:data/temp/drawing.png' in admin_text
 
 
 async def _async_value(value):
