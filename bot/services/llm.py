@@ -1056,6 +1056,9 @@ def _extract_delivery_city(source_text: str) -> str | None:
     inline = re.search(r"\bг\.\s*([A-Za-zА-Яа-яЁё\- ]+)", source_text)
     if inline:
         return _normalize_delivery_city(inline.group(1))
+    contextual = _extract_contextual_delivery_city(source_text)
+    if contextual:
+        return contextual
     standalone = _extract_standalone_delivery_city(source_text)
     if standalone:
         return standalone
@@ -1064,17 +1067,43 @@ def _extract_delivery_city(source_text: str) -> str | None:
 
 KNOWN_DELIVERY_CITIES = {
     "артем": "Артём",
+    "артема": "Артём",
     "артём": "Артём",
+    "артёма": "Артём",
     "владивосток": "Владивосток",
+    "владивостока": "Владивосток",
     "москва": "Москва",
+    "москву": "Москва",
     "хабаровск": "Хабаровск",
+    "хабаровска": "Хабаровск",
     "иркутск": "Иркутск",
+    "иркутска": "Иркутск",
 }
 
 
 def _normalize_delivery_city(value: str) -> str:
     cleaned = value.removeprefix("г.").strip(" .,;\"'")
     return KNOWN_DELIVERY_CITIES.get(cleaned.casefold().replace("ё", "е"), cleaned)
+
+
+def _known_delivery_city_in_text(value: str) -> str | None:
+    normalized = value.casefold().replace("ё", "е")
+    for alias, city in sorted(KNOWN_DELIVERY_CITIES.items(), key=lambda item: len(item[0]), reverse=True):
+        if re.search(rf"(?<![a-zа-я0-9]){re.escape(alias)}(?![a-zа-я0-9])", normalized):
+            return city
+    return None
+
+
+def _extract_contextual_delivery_city(source_text: str) -> str | None:
+    for match in re.finditer(
+        r"\b(?:доставка|поставка|отгрузка|доставить|привезти|вез[её]м|везти)\b[^.;\n]{0,80}",
+        source_text,
+        re.IGNORECASE,
+    ):
+        city = _known_delivery_city_in_text(match.group(0))
+        if city:
+            return city
+    return None
 
 
 def _extract_standalone_delivery_city(source_text: str) -> str | None:

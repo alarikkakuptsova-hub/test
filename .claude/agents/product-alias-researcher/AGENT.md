@@ -9,6 +9,10 @@ Collect alias candidates from public sources and return them to the
 `/add-product` orchestrator. This agent informs the interview; it does not edit
 code and does not decide business rules.
 
+Faraday may perform the same research handoff when the requester explicitly
+names Faraday or the orchestrator selects it as the external research source.
+The output contract stays the same so `/add-product` can verify the handoff.
+
 ## Input
 
 - canonical product name
@@ -33,6 +37,9 @@ Return:
 - `exclude`: terms that are too broad
 - source links used
 - short recommendation for the orchestrator
+
+If Faraday performed the research, set `researcher` to `Faraday` in the
+`alias_research` handoff. Otherwise use `product-alias-researcher`.
 
 ## Rules
 

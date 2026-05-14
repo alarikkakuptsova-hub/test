@@ -26,7 +26,14 @@ def test_ac_boxes_is_the_orchestrator_test_product(tmp_path: Path) -> None:
 
     assert report.product.product_id == "ac_boxes"
     assert report.ready is True
+    assert report.acceptance_result == "accepted"
+    assert report.selected_skills == (
+        "project-knowledge",
+        "product-add-orchestrator",
+        "intake-field-extraction",
+    )
     assert {check.name for check in report.checks} == {
+        "skill contracts",
         "registry contract",
         "generated fixtures",
         "deterministic extraction",
@@ -75,6 +82,8 @@ def test_cli_defaults_to_ac_boxes(tmp_path: Path, capsys) -> None:
     assert result == 0
     assert "Product orchestration: ac_boxes" in output
     assert "Status: ready" in output
+    assert "Acceptance result: accepted" in output
+    assert "Selected skills: project-knowledge, product-add-orchestrator, intake-field-extraction" in output
 
 
 def test_orchestrator_all_reports_every_registry_product(tmp_path: Path) -> None:
@@ -122,6 +131,7 @@ def test_orchestrator_spec_reports_candidate_ready(tmp_path: Path) -> None:
     report = orchestrate_product_spec(spec_path, calculators_dir=tmp_path)
 
     assert report.ready is True
+    assert report.acceptance_result == "accepted"
     assert report.product is not None
     assert report.product.product_id == "new_test_product"
     assert any(check.name == "alias research handoff" and check.passed for check in report.checks)
@@ -176,6 +186,22 @@ def test_orchestrator_spec_rejects_unconfirmed_product_alias(tmp_path: Path) -> 
     assert "not confirmed" in handoff.detail
 
 
+def test_orchestrator_spec_accepts_faraday_alias_research_handoff(tmp_path: Path) -> None:
+    spec = _candidate_spec()
+    spec["alias_research"]["researcher"] = "Faraday"
+    spec["alias_research"]["recommendation"] = "Use only the selected safe alias."
+    spec_path = tmp_path / "candidate.json"
+    spec_path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / spec["calculator_file"]).write_bytes(b"test workbook placeholder")
+
+    report = orchestrate_product_spec(spec_path, calculators_dir=tmp_path)
+
+    assert report.ready is True
+    handoff = next(check for check in report.checks if check.name == "alias research handoff")
+    assert handoff.passed is True
+    assert "Faraday handoff" in handoff.detail
+
+
 def test_orchestrator_spec_reports_missing_fixture_examples(tmp_path: Path) -> None:
     spec = _candidate_spec()
     spec["required_params"] = ["нестандартный_параметр"]
@@ -210,6 +236,7 @@ def test_cli_spec_mode_reports_candidate(tmp_path: Path, capsys) -> None:
     assert result == 0
     assert "Product candidate orchestration: new_test_product" in output
     assert "Status: ready" in output
+    assert "Acceptance result: accepted" in output
 
 
 def test_interview_assignment_contains_seven_blocks() -> None:
@@ -220,8 +247,11 @@ def test_interview_assignment_contains_seven_blocks() -> None:
     assert "7. Проверка готовности" in text
     assert "Do not invent product business rules" in text
     assert "Do not deviate from docs/improvement-roadmap.md" in text
+    assert "review work/backlog.md" in text
     assert "Telegram UX, buttons, routers, and scheduled jobs unchanged" in text
     assert "product-alias-researcher" in text
+    assert "Faraday" in text
+    assert "alias_research handoff" in text
     assert "drawing-selector" in text
 
 

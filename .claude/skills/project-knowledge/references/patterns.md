@@ -18,6 +18,65 @@ side effects, or any change that would deviate from `docs/improvement-roadmap.md
 If a gate is reached, state the exact decision needed and wait. Otherwise keep
 moving without requiring the user to prompt "what next?".
 
+### Skill memory rule
+Reusable knowledge moves through this path:
+
+```text
+one-time discovery -> decision/pattern note
+repeated or painful issue -> skill update
+mandatory behavior -> acceptance criterion
+```
+
+Record one-time discoveries in the relevant project knowledge reference or a
+decision note first. When the same issue repeats, or a fix is painful enough
+that forgetting it would create real risk, update the owning skill contract and
+its `.claude/skills/INDEX.md` card. When the behavior becomes mandatory for
+acceptance, promote it into that skill's acceptance criteria.
+
+The orchestrator should suggest a skill update after repeated successful fixes,
+new recurring manager wording, recurring artifact QA gaps, or any failure mode
+that should be blocked automatically next time.
+
+### Phase backlog intake
+Small improvements discovered between active phases live in `work/backlog.md`.
+The orchestrator reads this file at the start of every new phase, while forming
+the phase plan.
+
+For each backlog item, classify it as:
+
+- `include`: pull into the current phase plan because it supports the phase
+  goal or removes a near-term blocker.
+- `leave`: keep in `work/backlog.md` because it is valid but out of scope for
+  the current phase.
+- `drop`: remove or mark obsolete because it is duplicated, solved, or no
+  longer desirable.
+
+Do not interrupt an active phase only because a small backlog item exists.
+Backlog review happens at phase boundaries unless the item is a blocker for the
+current acceptance criteria.
+
+### Faraday research handoff
+Faraday is an allowed external research handoff for product alias/product
+wording research in `/add-product`. Use Faraday when the requester explicitly
+asks for it, when Faraday is selected as the phase research source, or when
+product wording is broad/ambiguous enough that local project knowledge and
+existing aliases are insufficient. Faraday returns evidence and candidates; the
+orchestrator still owns acceptance and must keep risky adjacent-category terms
+out of `ProductConfig.aliases` until the user confirms them.
+
+The expected handoff is `alias_research` with `researcher: Faraday`,
+`strong_aliases`, `selected_aliases`, risky/medium candidates when found,
+sources, and recommendation. Product spec acceptance blocks if
+`ProductConfig.aliases` are not backed by `selected_aliases`.
+
+### Closure `/done` handoff
+After a feature implementation and green `python scripts/pre_deploy_qa.py`,
+the orchestrator must run `/done` before declaring the phase complete or
+preparing a commit. `/done` is the project closure gate from `CLAUDE.md`: it
+runs `documentation-reviewer` and `completeness-validator`, updates relevant
+project knowledge, and archives the feature result. If documentation or
+completeness checks find gaps, the orchestrator returns to `needs_rework`.
+
 ### aiogram FSM
 All multi-step flows (order intake, date selection, digest rescheduling) use aiogram FSM states. State classes live in `bot/states.py`. Handlers register against specific states to avoid message collisions between concurrent users.
 
@@ -113,6 +172,61 @@ Retries must reuse completed external operations:
 - YouGile card creation and file attachments use separate operation stages: `yougile_card`, `yougile_pdf`, `yougile_drawing`.
 - Excel completion is reused only while the exported PDF path still exists.
 
+Runtime order completion must pass artifact acceptance before the request is
+marked `completed`. The acceptance gate checks the selected runtime skills,
+local PDF existence, required operation_log stages (`contact`, `excel`,
+`sheets`, `yougile_card`, `yougile_pdf`, plus `yougile_drawing` when a drawing
+exists), Sheets row, YouGile task id, and YouGile PDF URL. If acceptance fails,
+the flow returns an `artifact_acceptance` error with retry instead of telling
+the manager the КП is ready.
+
+PDF acceptance includes render QA when PyMuPDF/`fitz` is available: the runtime
+opens the PDF and renders the first page. Broken/non-renderable PDFs are
+`artifact_acceptance` blockers. If the renderer is unavailable in the local
+environment, the artifact report must include `pdf_render_unavailable:PyMuPDF`
+as a warning so the QA gap is visible.
+
+Drawing-backed acceptance should carry drawing evidence forward. Runtime
+artifact manifests include `drawing_selection` when the upload/selection flow
+provided it; if a drawing exists but selection evidence is missing, report
+`drawing_selection_missing` as a warning. This is not yet a replacement for
+future visual detection of the drawing inside the final PDF.
+
+Final-PDF drawing visual QA now runs when PDF rendering and image tooling are
+available. The runtime renders the offer page and performs a thumbnail
+similarity smoke-check against the selected drawing image. If the drawing is not
+found, `drawing_not_visible_in_pdf` blocks completion; if tooling is missing,
+the report records a visible `drawing_visual_qa_unavailable:*` warning.
+
+Excel drawing insertion writes a sidecar artifact manifest next to the exported
+PDF (`*.artifacts.json`). Runtime acceptance reads `drawing_excel_placement`;
+if Excel reports `inserted: false`, completion is blocked with
+`drawing_not_inserted_in_excel:*`. A missing sidecar for a drawing-backed order
+is a visible warning until every export path reliably emits it.
+Placement evidence is also checked for anchor bounds and aspect-ratio drift;
+`drawing_excel_placement_outside_anchor` and
+`drawing_excel_aspect_ratio_distorted` are completion blockers.
+If Excel declares forbidden content zones in the sidecar manifest, drawing
+placement must not intersect them; overlaps block completion with
+`drawing_overlaps_offer_content:<zone>`.
+
+Artifact-acceptance retry is a rework loop, not a new order. On retry,
+completed external stages are reused; Excel is regenerated only when the local
+PDF is missing, so the flow can repair the artifact gap without duplicating
+CRM, Sheets, or YouGile objects.
+
+Delivery-city extraction owns common delivery-context wording. Phrases like
+`Доставка Хабаровск`, `Поставка на объект во Владивосток`, and `Отгрузка до
+Артема` should resolve to `delivery_city` deterministically. A city-like word
+inside an object name, for example `ЖК Владивосток`, must not be treated as the
+delivery city unless delivery context is present.
+
+Processing escape hatch: every manager-visible long processing message should
+include a cancel action. If the manager cancels while an external step is
+already running, the running call may finish, but the intake runtime must check
+request status before starting the next step and before marking the request
+`completed`.
+
 ---
 
 ## Git Workflow
@@ -165,9 +279,12 @@ Retries must reuse completed external operations:
 - Confirmed scope: intake, routing, Excel calculation, КП generation, Google Sheets write, and YouGile card/file writes.
 - Retry duplicate-prevention is covered by targeted regression tests.
 - Primary targeted retry coverage lives in `tests/test_intake_logic.py::test_retry_after_partial_external_success_reuses_completed_stages`: after Excel, Sheets, and YouGile card completed but PDF upload failed, retry skips completed stages and uploads only the missing PDF.
+- Artifact acceptance retry coverage lives in `tests/test_intake_logic.py::test_retry_after_artifact_acceptance_gap_regenerates_pdf_only`: after external stages completed but the local PDF is missing, retry regenerates Excel/PDF and reuses CRM, Sheets, YouGile card, and YouGile PDF upload.
+- Processing cancellation coverage lives in `tests/test_intake_logic.py::test_continue_after_params_stops_when_cancelled_during_processing`: after cancellation during a long step, the runtime returns `cancelled_manual` and does not start the next external operation.
 - 2026-05-12: user verified the real Telegram flow for `Короба кондиционеров` after `b9aca79 Fix intake callback timeout handling`.
 - Confirmed scope: order confirmation button, drawing decision, long Excel/Sheets/YouGile path, and manager-visible completion. The callback timeout bug was caused by answering Telegram callbacks after long external work; long callback handlers must call `callback.answer()` before Excel, Sheets, YouGile, or LLM-heavy work.
 - Free-form/multiline deterministic parser coverage now handles compact AC-box dimensions (`1000х700х600`) and single-length balcony/smoke-passage requests (`3800 мм`). When product-required params are found, intake confirms or asks missing fields without waiting for Ollama.
+- Delivery-context city coverage lives in `tests/test_llm_mapping.py::test_extract_delivery_city_from_delivery_context` and `tests/test_llm_mapping.py::test_extract_params_accepts_delivery_context_city_without_ollama`; these protect `Доставка Хабаровск`, `Поставка на объект во Владивосток`, and `Отгрузка до Артема` from becoming repeated city prompts.
 - Ollama fallback timeout is configurable via `OLLAMA_TIMEOUT_SECONDS` and defaults to 300 seconds. On timeout/HTTP/JSON failure, intake returns the deterministic extraction result and continues to confirmation or missing-field questions when possible.
 - 2026-05-13 local Ollama check: `qwen2.5:7b` was loaded and answered a short JSON prompt in about 25 seconds, while full live quality prompts still timed out at 300 seconds on CPU. Do not reduce `OLLAMA_TIMEOUT_SECONDS` below the observed short-prompt latency without a new local model check.
 - The real multiline AC-box dry-run is protected by `tests/test_intake_logic.py::test_dry_run_freeform_multiline_ac_box_reaches_confirmation_without_ollama`; it must reach `confirm_order` without calling Ollama.
@@ -176,6 +293,7 @@ Retries must reuse completed external operations:
 - 2026-05-13 manager-level drawing test found that AC-box calculators lack `МЕСТО_ЧЕРТЕЖА` but contain the placeholder text `место для чертежа`; request `56` failed at Excel before the fallback was added. Follow-up polish fixed stretched drawing placement and repeated AC-box names in empty КП rows. This is covered by `tests/test_excel_service.py::test_insert_drawing_falls_back_to_placeholder_text`, `test_fit_drawing_to_anchor_preserves_aspect_ratio`, and AC-box КП row assertions.
 - 2026-05-13 fresh live manager-level drawing test passed as request `57`: confirmation prompt, drawing upload, Excel with placeholder fallback, Sheets row `102`, YouGile card `92988156-d036-4118-a656-d7ed714b6eb9`, КП upload, drawing upload, and drawing-selection note all completed.
 - Common object parsing applies to every product: `жк`, `ЖК`, `жилой комплекс`, and `дом` introduce `object_name` regardless of case. Known delivery cities may be standalone clarification lines; currently `Артем`/`Артём` normalize to `Артём` along with existing city patterns.
+- Delivery-city recognition is owned by the intake field extraction surface. If a normal manager request repeatedly reaches a delivery-city clarification, treat that as an extraction gap to fix with deterministic patterns, fixtures, and the future `intake-field-extraction` skill. The orchestrator must not treat "always ask city" as acceptable steady-state behavior.
 
 ### User Verification Methods
 

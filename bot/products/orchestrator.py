@@ -2,15 +2,22 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from bot.products import registry
 from bot.products.fixtures import build_product_intake_fixtures
 from bot.services import llm
 from scripts import add_product_scaffold
+from scripts import skill_contract_qa
 
 
 TEST_PRODUCT_ID = "ac_boxes"
+AcceptanceResult = Literal["needs_rework", "blocked", "manual_required", "accepted"]
+PRODUCT_ORCHESTRATION_SKILLS = (
+    "project-knowledge",
+    "product-add-orchestrator",
+    "intake-field-extraction",
+)
 INTERVIEW_BLOCKS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "1. Идентичность продукта",
@@ -78,11 +85,13 @@ class OrchestrationCheck:
     name: str
     passed: bool
     detail: str
+    failure_result: AcceptanceResult = "blocked"
 
 
 @dataclass(frozen=True)
 class ProductOrchestrationReport:
     product: registry.ProductConfig
+    selected_skills: tuple[str, ...]
     checks: tuple[OrchestrationCheck, ...]
     next_commands: tuple[str, ...]
 
@@ -90,11 +99,17 @@ class ProductOrchestrationReport:
     def ready(self) -> bool:
         return all(check.passed for check in self.checks)
 
+    @property
+    def acceptance_result(self) -> AcceptanceResult:
+        return _acceptance_result(self.checks)
+
     def render(self) -> str:
         status = "ready" if self.ready else "blocked"
         lines = [
             f"Product orchestration: {self.product.product_id} ({self.product.display_name})",
             f"Status: {status}",
+            f"Acceptance result: {self.acceptance_result}",
+            "Selected skills: " + ", ".join(self.selected_skills),
             "",
             "Checks:",
         ]
@@ -110,6 +125,7 @@ class ProductOrchestrationReport:
 @dataclass(frozen=True)
 class CandidateProductReport:
     product: registry.ProductConfig | None
+    selected_skills: tuple[str, ...]
     checks: tuple[OrchestrationCheck, ...]
     scaffold: str | None
     checklist: str | None
@@ -117,6 +133,10 @@ class CandidateProductReport:
     @property
     def ready(self) -> bool:
         return self.product is not None and all(check.passed for check in self.checks)
+
+    @property
+    def acceptance_result(self) -> AcceptanceResult:
+        return _acceptance_result(self.checks)
 
     def render(self) -> str:
         product_label = (
@@ -128,6 +148,8 @@ class CandidateProductReport:
         lines = [
             f"Product candidate orchestration: {product_label}",
             f"Status: {status}",
+            f"Acceptance result: {self.acceptance_result}",
+            "Selected skills: " + ", ".join(self.selected_skills),
             "",
             "Checks:",
         ]
@@ -151,9 +173,11 @@ def render_product_interview(product_name: str) -> str:
         "Rules:",
         "- Do not invent product business rules.",
         "- Do not deviate from docs/improvement-roadmap.md without explicit user approval.",
+        "- At phase start, review work/backlog.md and classify items as include, leave, or drop.",
         "- Keep Telegram UX, buttons, routers, and scheduled jobs unchanged unless separately approved.",
         "- If an answer is unknown, mark it as BLOCKED instead of guessing.",
-        "- product-alias-researcher handoff is required for every product.",
+        "- product-alias-researcher or Faraday handoff is required for every product.",
+        "- Use Faraday when explicitly requested or when external product wording is broad/ambiguous.",
         "- Confirm risky alias terms before putting them into ProductConfig.",
         "- Use the shared color vocabulary for every product; unknown color names need RAL clarification.",
         "- Use drawing-selector for every product attachment; vision Ollama is required for automatic PDF page selection.",
@@ -167,7 +191,7 @@ def render_product_interview(product_name: str) -> str:
     lines.extend([
         "",
         "After interview:",
-        "- Run product-alias-researcher and save its handoff into the product spec.",
+        "- Run product-alias-researcher or Faraday and save its alias_research handoff into the product spec.",
         "- If drawings are supported, use drawing-selector for image/PDF selection.",
         "- Create JSON spec for scripts/add_product_scaffold.py.",
         "- Run: python scripts/product_orchestrator.py --spec path/to/product.json",
@@ -184,6 +208,7 @@ def orchestrate_existing_product(
 ) -> ProductOrchestrationReport:
     product = resolve_product(product_ref)
     checks = [
+        _check_skill_contracts(PRODUCT_ORCHESTRATION_SKILLS),
         _check_registry_contract(product),
         _check_required_param_fixtures(product),
         _check_deterministic_fixture(product),
@@ -192,6 +217,7 @@ def orchestrate_existing_product(
     ]
     return ProductOrchestrationReport(
         product=product,
+        selected_skills=PRODUCT_ORCHESTRATION_SKILLS,
         checks=tuple(checks),
         next_commands=(
             "python scripts/llm_quality.py",
@@ -212,13 +238,15 @@ def orchestrate_product_spec(
     except (add_product_scaffold.ScaffoldError, registry.ProductConfigError) as exc:
         return CandidateProductReport(
             product=None,
-            checks=(OrchestrationCheck("spec build", False, str(exc)),),
+            selected_skills=PRODUCT_ORCHESTRATION_SKILLS,
+            checks=(OrchestrationCheck("spec build", False, str(exc), "needs_rework"),),
             scaffold=None,
             checklist=None,
         )
 
     missing_examples = add_product_scaffold.missing_param_examples(product)
     checks = [
+        _check_skill_contracts(PRODUCT_ORCHESTRATION_SKILLS),
         OrchestrationCheck("spec build", True, "JSON spec builds a ProductConfig"),
         _check_alias_research_handoff(spec, product),
         _check_new_registry_contract(product),
@@ -228,6 +256,7 @@ def orchestrate_product_spec(
     ]
     return CandidateProductReport(
         product=product,
+        selected_skills=PRODUCT_ORCHESTRATION_SKILLS,
         checks=tuple(checks),
         scaffold=add_product_scaffold.render_product_config(product),
         checklist=add_product_scaffold.render_checklist(product, missing_examples),
@@ -266,6 +295,7 @@ def _check_alias_research_handoff(
             "alias research handoff",
             False,
             "missing alias_research from product-alias-researcher",
+            "manual_required",
         )
     researcher = handoff.get("researcher")
     if researcher not in {"product-alias-researcher", "Faraday"}:
@@ -273,6 +303,7 @@ def _check_alias_research_handoff(
             "alias research handoff",
             False,
             "alias_research.researcher must be product-alias-researcher or Faraday",
+            "manual_required",
         )
     strong_aliases = _string_list(handoff.get("strong_aliases"))
     selected_aliases = _string_list(handoff.get("selected_aliases"))
@@ -281,12 +312,14 @@ def _check_alias_research_handoff(
             "alias research handoff",
             False,
             "alias_research.strong_aliases is empty",
+            "manual_required",
         )
     if not selected_aliases:
         return OrchestrationCheck(
             "alias research handoff",
             False,
             "alias_research.selected_aliases is empty",
+            "manual_required",
         )
     missing_from_handoff = [
         alias for alias in product.aliases if _normalize(alias) not in {_normalize(item) for item in selected_aliases}
@@ -297,11 +330,12 @@ def _check_alias_research_handoff(
             False,
             "ProductConfig aliases are not confirmed by alias_research.selected_aliases: "
             + ", ".join(missing_from_handoff),
+            "manual_required",
         )
     return OrchestrationCheck(
         "alias research handoff",
         True,
-        "aliases are backed by product-alias-researcher handoff",
+        f"aliases are backed by {researcher} handoff",
     )
 
 
@@ -314,6 +348,7 @@ def _check_candidate_param_examples(
             "fixture examples",
             False,
             "missing PARAM_EXAMPLES for: " + ", ".join(missing_examples),
+            "needs_rework",
         )
     return OrchestrationCheck(
         "fixture examples",
@@ -332,7 +367,7 @@ def render_reports_summary(reports: tuple[ProductOrchestrationReport, ...]) -> s
     ]
     for report in reports:
         status = "ready" if report.ready else "blocked"
-        lines.append(f"- {report.product.product_id}: {status}")
+        lines.append(f"- {report.product.product_id}: {status} ({report.acceptance_result})")
         if not report.ready:
             for check in report.checks:
                 if not check.passed:
@@ -407,6 +442,7 @@ def _check_required_param_fixtures(product: registry.ProductConfig) -> Orchestra
             "generated fixtures",
             False,
             "no generated intake fixture for this product",
+            "needs_rework",
         )
     return OrchestrationCheck(
         "generated fixtures",
@@ -430,6 +466,7 @@ def _check_deterministic_fixture(product: registry.ProductConfig) -> Orchestrati
             "deterministic extraction",
             False,
             f"fixture does not pre-extract required params: {', '.join(missing)}",
+            "needs_rework",
         )
     return OrchestrationCheck(
         "deterministic extraction",
@@ -493,11 +530,55 @@ def _check_scaffold_spec_roundtrip(product: registry.ProductConfig) -> Orchestra
             defaults_confirmation_fields=tuple(spec["defaults_confirmation_fields"]),
         )
     except registry.ProductConfigError as exc:
-        return OrchestrationCheck("scaffold spec", False, str(exc))
+        return OrchestrationCheck("scaffold spec", False, str(exc), "needs_rework")
 
     if rebuilt != product:
-        return OrchestrationCheck("scaffold spec", False, "ProductConfig roundtrip changed data")
+        return OrchestrationCheck(
+            "scaffold spec",
+            False,
+            "ProductConfig roundtrip changed data",
+            "needs_rework",
+        )
     return OrchestrationCheck("scaffold spec", True, "ProductConfig can be represented as a scaffold spec")
+
+
+def _check_skill_contracts(selected_skills: tuple[str, ...]) -> OrchestrationCheck:
+    findings = skill_contract_qa.check_skill_contracts()
+    if findings:
+        return OrchestrationCheck(
+            "skill contracts",
+            False,
+            "; ".join(findings),
+            "needs_rework",
+        )
+
+    missing = [
+        skill_name
+        for skill_name in selected_skills
+        if f"### {skill_name}" not in skill_contract_qa.INDEX_PATH.read_text(encoding="utf-8")
+    ]
+    if missing:
+        return OrchestrationCheck(
+            "skill contracts",
+            False,
+            "selected skills missing from INDEX.md: " + ", ".join(missing),
+            "needs_rework",
+        )
+    return OrchestrationCheck(
+        "skill contracts",
+        True,
+        "selected skills are present in INDEX.md and skill contracts pass QA",
+    )
+
+
+def _acceptance_result(checks: tuple[OrchestrationCheck, ...]) -> AcceptanceResult:
+    failed = [check.failure_result for check in checks if not check.passed]
+    if not failed:
+        return "accepted"
+    for result in ("blocked", "manual_required", "needs_rework"):
+        if result in failed:
+            return result
+    return "needs_rework"
 
 
 def _unique_calculator_files(product: registry.ProductConfig) -> tuple[str, ...]:

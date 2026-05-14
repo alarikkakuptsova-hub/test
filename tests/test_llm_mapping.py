@@ -129,6 +129,16 @@ def test_extract_delivery_city_after_comma():
     assert llm._extract_delivery_city(text) == "Москва"
 
 
+def test_extract_delivery_city_from_delivery_context():
+    assert llm._extract_delivery_city("Доставка Хабаровск") == "Хабаровск"
+    assert llm._extract_delivery_city("Поставка на объект во Владивосток 20.05.2026") == "Владивосток"
+    assert llm._extract_delivery_city("Отгрузка до Артема") == "Артём"
+
+
+def test_extract_delivery_city_does_not_use_object_name_without_delivery_context():
+    assert llm._extract_delivery_city("Балконы. ЖК Владивосток. ООО Фасад. 2 шт. 20.05.2026.") is None
+
+
 def test_deterministic_extract_returns_extracted_fields_with_sources():
     fields = llm.deterministic_extract(
         "Тип продукта: Балконы / ограждения. Клиент: ООО Тест. "
@@ -565,6 +575,23 @@ async def test_extract_params_accepts_standalone_known_delivery_city(monkeypatch
 
     assert result["object_name"] == "ЖК Валентинка"
     assert result["delivery_city"] == "Артём"
+
+
+@pytest.mark.asyncio
+async def test_extract_params_accepts_delivery_context_city_without_ollama(monkeypatch):
+    monkeypatch.setattr(
+        llm,
+        "_call_ollama",
+        lambda text, product_type=None: (_ for _ in ()).throw(asyncio.TimeoutError),
+    )
+
+    result = await llm.extract_params(
+        "Балконы. ЖК Валентинка. ООО Фасад. 2 шт. Длина 2000. 20.05.2026. Доставка Хабаровск"
+    )
+
+    assert result["object_name"] == "ЖК Валентинка"
+    assert result["delivery_city"] == "Хабаровск"
+    assert "delivery_city" not in result["missing"]
 
 
 @pytest.mark.asyncio
