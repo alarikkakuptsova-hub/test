@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import time
 
 from scripts import local_model_quality
+from scripts import orchestrator_gate
 from scripts import pre_deploy_qa
 
 
-def test_pre_deploy_qa_runs_llm_quality_before_full_suite(monkeypatch):
+def test_pre_deploy_qa_runs_orchestrator_rehearsal_and_llm_quality_before_full_suite(monkeypatch):
     commands: list[list[str]] = []
 
     def fake_run(command, cwd=None):
@@ -21,8 +23,10 @@ def test_pre_deploy_qa_runs_llm_quality_before_full_suite(monkeypatch):
     assert result == 0
     assert commands == [
         [pre_deploy_qa.sys.executable, "scripts/skill_contract_qa.py"],
+        [pre_deploy_qa.sys.executable, "scripts/orchestrator_gate.py"],
+        [pre_deploy_qa.sys.executable, "scripts/intake_flow_rehearsal.py"],
         [pre_deploy_qa.sys.executable, "scripts/llm_quality.py"],
-        [pre_deploy_qa.sys.executable, "-m", "pytest", "tests"],
+        [pre_deploy_qa.sys.executable, "-m", "pytest", "--basetemp=tests_artifacts/pre-deploy", "tests"],
     ]
 
 
@@ -42,6 +46,8 @@ def test_pre_deploy_qa_stops_when_llm_quality_fails(monkeypatch):
     assert result == 7
     assert commands == [
         [pre_deploy_qa.sys.executable, "scripts/skill_contract_qa.py"],
+        [pre_deploy_qa.sys.executable, "scripts/orchestrator_gate.py"],
+        [pre_deploy_qa.sys.executable, "scripts/intake_flow_rehearsal.py"],
         [pre_deploy_qa.sys.executable, "scripts/llm_quality.py"],
     ]
 
@@ -60,6 +66,102 @@ def test_pre_deploy_qa_stops_when_skill_contract_qa_fails(monkeypatch):
 
     assert result == 8
     assert commands == [[pre_deploy_qa.sys.executable, "scripts/skill_contract_qa.py"]]
+
+
+def test_pre_deploy_qa_stops_when_orchestrator_gate_fails(monkeypatch):
+    commands: list[list[str]] = []
+
+    def fake_run(command, cwd=None):
+        commands.append(list(command))
+        return_code = 6 if command[1] == "scripts/orchestrator_gate.py" else 0
+        return type("Completed", (), {"returncode": return_code})()
+
+    monkeypatch.setattr(pre_deploy_qa.subprocess, "run", fake_run)
+    monkeypatch.setattr(pre_deploy_qa, "check_documentation_freshness", lambda: [])
+
+    result = pre_deploy_qa.main()
+
+    assert result == 6
+    assert commands == [
+        [pre_deploy_qa.sys.executable, "scripts/skill_contract_qa.py"],
+        [pre_deploy_qa.sys.executable, "scripts/orchestrator_gate.py"],
+    ]
+
+
+def test_pre_deploy_qa_stops_when_intake_flow_rehearsal_fails(monkeypatch):
+    commands: list[list[str]] = []
+
+    def fake_run(command, cwd=None):
+        commands.append(list(command))
+        return_code = 5 if command[1] == "scripts/intake_flow_rehearsal.py" else 0
+        return type("Completed", (), {"returncode": return_code})()
+
+    monkeypatch.setattr(pre_deploy_qa.subprocess, "run", fake_run)
+    monkeypatch.setattr(pre_deploy_qa, "check_documentation_freshness", lambda: [])
+
+    result = pre_deploy_qa.main()
+
+    assert result == 5
+    assert commands == [
+        [pre_deploy_qa.sys.executable, "scripts/skill_contract_qa.py"],
+        [pre_deploy_qa.sys.executable, "scripts/orchestrator_gate.py"],
+        [pre_deploy_qa.sys.executable, "scripts/intake_flow_rehearsal.py"],
+    ]
+
+
+def test_orchestrator_gate_runs_product_readiness_and_targeted_regressions(monkeypatch):
+    commands: list[list[str]] = []
+
+    def fake_run(command, cwd=None):
+        commands.append(list(command))
+        return type("Completed", (), {"returncode": 0})()
+
+    monkeypatch.setattr(orchestrator_gate.subprocess, "run", fake_run)
+
+    result = orchestrator_gate.main()
+
+    assert result == 0
+    assert commands[0] == [
+        orchestrator_gate.sys.executable,
+        "scripts/product_orchestrator.py",
+        "--all",
+    ]
+    assert commands[1][:3] == [
+        orchestrator_gate.sys.executable,
+        "-m",
+        "pytest",
+    ]
+    basetemp_args = [item for item in commands[1] if item.startswith("--basetemp=")]
+    assert len(basetemp_args) == 1
+    assert basetemp_args[0].startswith(f"--basetemp={orchestrator_gate.TARGETED_BASETEMP}-")
+    assert "tests/test_llm_mapping.py::test_extract_params_accepts_standalone_known_delivery_city" in commands[1]
+    assert "tests/test_llm_mapping.py::test_extract_params_accepts_live_sergiev_posad_reply" in commands[1]
+    assert "tests/test_intake_logic.py::test_completed_caption_stays_business_focused" in commands[1]
+    assert "tests/test_intake_logic.py::test_ac_box_illustration_is_sent_only_on_initial_missing_prompt" in commands[1]
+    assert (
+        "tests/test_intake_logic.py::"
+        "test_cancelall_then_new_ready_intake_does_not_offer_cancelled_draft"
+    ) in commands[1]
+
+
+def test_orchestrator_gate_best_effort_cleans_old_per_pid_basetemps(tmp_path, monkeypatch):
+    artifacts = tmp_path / "tests_artifacts"
+    old_dir = artifacts / "orchestrator-gate-111"
+    fresh_dir = artifacts / "orchestrator-gate-222"
+    fixed_dir = artifacts / "orchestrator-gate"
+    old_dir.mkdir(parents=True)
+    fresh_dir.mkdir()
+    fixed_dir.mkdir()
+    old_time = time.time() - 48 * 60 * 60
+    monkeypatch.setattr(orchestrator_gate, "ROOT", tmp_path)
+    monkeypatch.setattr(orchestrator_gate.time, "time", lambda: old_time + 48 * 60 * 60)
+    orchestrator_gate.os.utime(old_dir, (old_time, old_time))
+
+    orchestrator_gate.cleanup_targeted_basetemps(max_age_seconds=24 * 60 * 60)
+
+    assert not old_dir.exists()
+    assert fresh_dir.exists()
+    assert fixed_dir.exists()
 
 
 def test_pre_deploy_qa_stops_when_documentation_is_stale(monkeypatch, capsys):

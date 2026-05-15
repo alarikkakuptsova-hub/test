@@ -53,8 +53,10 @@ def main() -> int:
 
     gates = (
         [sys.executable, "scripts/skill_contract_qa.py"],
+        [sys.executable, "scripts/orchestrator_gate.py"],
+        [sys.executable, "scripts/intake_flow_rehearsal.py"],
         [sys.executable, "scripts/llm_quality.py"],
-        [sys.executable, "-m", "pytest", "tests"],
+        [sys.executable, "-m", "pytest", "--basetemp=tests_artifacts/pre-deploy", "tests"],
     )
     for command in gates:
         completed = subprocess.run(command, cwd=ROOT)

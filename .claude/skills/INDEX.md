@@ -128,6 +128,34 @@ Full skill bodies must follow [SKILL_TEMPLATE.md](SKILL_TEMPLATE.md).
 - `verification`: `tests/test_llm_mapping.py`, `tests/test_intake_logic.py`,
   and `python scripts/llm_quality.py`.
 
+### intake-flow-rehearsal
+
+- `status`: `available`
+- `path`: `.claude/skills/intake-flow-rehearsal/SKILL.md`
+- `short_description`: Deterministic pre-deploy QA assistant that rehearses
+  five intake-flow scenarios against real handlers with mocked external
+  services.
+- `when_to_use`: Pre-deploy intake rehearsal, or changes touching intake
+  completion, cancel, retry, artifact acceptance, PDF generation, Excel fake
+  export, or operation-log behavior.
+- `owns`: Five rehearsal scenarios, mock/real boundary, PDF/Excel harness
+  expectations, structural assertions, and non-coverage notes.
+- `inputs`: Real dispatcher/handlers, in-memory SQLite, synthetic updates or
+  direct intake state, mocked Telegram/Sheets/YouGile/Ollama/Excel services,
+  and temporary PDF/drawing artifacts.
+- `outputs`: PASS/FAIL scenario report, process-level red/green result,
+  operation-log evidence, artifact evidence, and blockers.
+- `acceptance_summary`: All five scenarios run, missing PyMuPDF hard-fails,
+  external services are mocked, real acceptance logic is used, and assertions
+  avoid Telegram UX copy.
+- `failure_handling`: Scenario failures are reported but do not stop later
+  scenarios; any failure makes the rehearsal process exit non-zero.
+- `verification`: `python scripts/intake_flow_rehearsal.py`,
+  `python -m pytest tests/test_quality_gates.py`,
+  `python -m pytest tests/test_intake_logic.py tests/test_e2e_intake_flow.py`,
+  and
+  `python scripts/pre_deploy_qa.py`.
+
 ## Artifact QA Skills
 
 ### artifact-acceptance-qa

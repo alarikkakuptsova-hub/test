@@ -80,6 +80,11 @@ completeness checks find gaps, the orchestrator returns to `needs_rework`.
 ### aiogram FSM
 All multi-step flows (order intake, date selection, digest rescheduling) use aiogram FSM states. State classes live in `bot/states.py`. Handlers register against specific states to avoid message collisions between concurrent users.
 
+### User-facing output stability
+Do not change manager/admin-facing successful order reports without explicit user approval. The normal success report should stay focused on the business-visible results only: КП, Google Sheets, and YouGile. Do not expose internal `request_id`, orchestrator/acceptance wording, UUIDs, or debug identifiers in the ordinary successful report.
+
+If a change will alter message wording, add new report lines, add images, or otherwise change what managers/admins see in Telegram, call it out before shipping it. Product illustration images may be used as an initial clarification aid, but repeated follow-up clarifications should not resend the same image unless the user explicitly asks for it.
+
 ### Sequential STT → LLM execution
 faster-whisper and Ollama must NOT run simultaneously — 8 GB RAM constraint. Use `bot.locks.stt_llm_queue` to serialize heavy inference calls across users. `stt_llm_lock` remains an alias to the queue lock for compatibility.
 
@@ -256,10 +261,26 @@ request status before starting the next step and before marking the request
 - **Framework:** pytest + pytest-asyncio
 - **Run:** `pytest tests/`
 - **Quality gate:** `python scripts/pre_deploy_qa.py`
+- **Orchestrator gate:** `python scripts/orchestrator_gate.py`
 - **LLM/product gate:** `python scripts/llm_quality.py`
 - **Local model comparison:** `python scripts/local_model_quality.py <ollama-model>`
 - **LLM/product agent:** `.claude/agents/llm-quality/AGENT.md`
-- `pre_deploy_qa` first checks key documentation freshness (`docs/request-flow.md`, `work/completed/phase-1-mop/decisions.md`, and this `patterns.md`), then runs `scripts/llm_quality.py`, then the full test suite. `tests/test_quality_gates.py` protects this gate order and fail-fast behavior.
+- `orchestrator_gate` runs `product_orchestrator.py --all` plus targeted
+  regressions for delivery-city extraction, cancelled draft resume prompts,
+  manager-facing success captions, and repeated product illustrations. Its
+  targeted pytest run uses a per-process basetemp
+  (`tests_artifacts/orchestrator-gate-<pid>`) so a stale Windows directory
+  handle cannot fail the gate before tests run.
+- `intake_flow_rehearsal` runs `scripts/intake_flow_rehearsal.py`: a
+  deterministic QA assistant that rehearses five intake scenarios (dry-run,
+  full flow, drawing flow, cancel during processing, retry after an acceptance
+  gap) against real handlers and runtime artifact acceptance with mocked
+  external services. It drives the public `continue_after_params()` path, not
+  raw Telegram updates. Contract: `.claude/skills/intake-flow-rehearsal/SKILL.md`.
+- Shared intake test fakes — service recorder, fake bot state, PDF/Excel
+  helpers, and scenario helpers — live in `tests/_intake_harness/` and are
+  reused by both the rehearsal and the pytest suite.
+- `pre_deploy_qa` first checks key documentation freshness (`docs/request-flow.md`, `work/completed/phase-1-mop/decisions.md`, and this `patterns.md`), then runs `scripts/skill_contract_qa.py`, `scripts/orchestrator_gate.py`, `scripts/intake_flow_rehearsal.py`, `scripts/llm_quality.py`, then the full test suite. `tests/test_quality_gates.py` protects this gate order and fail-fast behavior.
 - **No test DB:** contacts.db replaced with in-memory SQLite in tests (`sqlite:///:memory:`)
 - **No real Excel in tests:** xlwings calls mocked; test only the parameter-mapping logic
 - **No real Sheets/YouGile in tests:** HTTP calls mocked with `aioresponses`
@@ -295,6 +316,7 @@ request status before starting the next step and before marking the request
 - 2026-05-13 fresh live manager-level drawing test passed as request `57`: confirmation prompt, drawing upload, Excel with placeholder fallback, Sheets row `102`, YouGile card `92988156-d036-4118-a656-d7ed714b6eb9`, КП upload, drawing upload, and drawing-selection note all completed.
 - Common object parsing applies to every product: `жк`, `ЖК`, `жилой комплекс`, and `дом` introduce `object_name` regardless of case. Known delivery cities may be standalone clarification lines; currently `Артем`/`Артём` normalize to `Артём` along with existing city patterns.
 - Delivery-city recognition is owned by the intake field extraction surface. If a normal manager request repeatedly reaches a delivery-city clarification, treat that as an extraction gap to fix with deterministic patterns, fixtures, and the future `intake-field-extraction` skill. The orchestrator must not treat "always ask city" as acceptable steady-state behavior.
+- 2026-05-15: the five intake live-checks (dry-run, full flow, drawing flow, cancel during processing, retry after an acceptance gap) are now automated as the `intake_flow_rehearsal` pre-deploy gate. Manual Telegram/Sheets/YouGile smoke is kept only as a rare release check, not a per-commit step.
 
 ### User Verification Methods
 
