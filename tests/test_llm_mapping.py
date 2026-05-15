@@ -133,10 +133,14 @@ def test_extract_delivery_city_from_delivery_context():
     assert llm._extract_delivery_city("Доставка Хабаровск") == "Хабаровск"
     assert llm._extract_delivery_city("Поставка на объект во Владивосток 20.05.2026") == "Владивосток"
     assert llm._extract_delivery_city("Отгрузка до Артема") == "Артём"
+    assert llm._extract_delivery_city("Доставка Сергиев посад") == "Сергиев Посад"
 
 
-def test_extract_delivery_city_does_not_use_object_name_without_delivery_context():
-    assert llm._extract_delivery_city("Балконы. ЖК Владивосток. ООО Фасад. 2 шт. 20.05.2026.") is None
+def test_extract_delivery_city_finds_city_in_full_text():
+    # Если в тексте упомянут известный город — он считается городом поставки
+    assert llm._extract_delivery_city("Балконы. ЖК Владивосток. ООО Фасад. 2 шт. 20.05.2026.") == "Владивосток"
+    # Но если города нет совсем — возвращает None
+    assert llm._extract_delivery_city("Балконы. ЖК Солнечный. ООО Фасад. 2 шт. 20.05.2026.") is None
 
 
 def test_deterministic_extract_returns_extracted_fields_with_sources():
@@ -591,6 +595,20 @@ async def test_extract_params_accepts_delivery_context_city_without_ollama(monke
 
     assert result["object_name"] == "ЖК Валентинка"
     assert result["delivery_city"] == "Хабаровск"
+    assert "delivery_city" not in result["missing"]
+
+
+@pytest.mark.asyncio
+async def test_extract_params_accepts_live_sergiev_posad_reply(monkeypatch):
+    monkeypatch.setattr(
+        llm,
+        "_call_ollama",
+        lambda text, product_type=None: (_ for _ in ()).throw(asyncio.TimeoutError),
+    )
+
+    result = await llm.extract_params("Сергиев посад", llm.PRODUCT_AC_BOXES)
+
+    assert result["delivery_city"] == "Сергиев Посад"
     assert "delivery_city" not in result["missing"]
 
 

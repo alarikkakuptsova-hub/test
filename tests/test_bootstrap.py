@@ -129,11 +129,13 @@ async def test_set_commands_lists_available_user_and_admin_commands() -> None:
         "start",
         "getaccess",
         "cancel",
+        "cancelall",
     ]
     assert {command.command for command in admin_commands} == {
         "start",
         "getaccess",
         "cancel",
+        "cancelall",
         "adduser",
         "removeuser",
         "listusers",

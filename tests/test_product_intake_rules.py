@@ -107,3 +107,16 @@ def test_ac_boxes_variant_buttons_are_registered_as_field_options():
     assert [choice.label for choice in option.choices] == ["С удлинителем", "Без удлинителя"]
     assert intake_rules.option_value_from_callback("ac_box_variant_without_extension") == "without_extension"
     assert intake_rules.option_value_from_callback("edit_ac_box_variant_with_extension") == "with_extension"
+
+
+def test_ac_boxes_illustration_is_owned_by_product_rules(monkeypatch, tmp_path):
+    illustration = tmp_path / "ac-box.png"
+    illustration.write_bytes(b"png")
+    monkeypatch.setattr(intake_rules, "AC_BOX_ILLUSTRATION", illustration)
+
+    assert intake_rules.illustration_for_missing(
+        registry.PRODUCT_AC_BOXES,
+        ["delivery_city", "ширина"],
+    ) == illustration
+    assert intake_rules.illustration_for_missing(registry.PRODUCT_BALCONIES, ["ширина"]) is None
+    assert intake_rules.illustration_for_missing(registry.PRODUCT_AC_BOXES, ["delivery_city"]) is None

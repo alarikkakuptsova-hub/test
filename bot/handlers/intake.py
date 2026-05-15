@@ -17,6 +17,7 @@ from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
     Document,
+    FSInputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
@@ -42,7 +43,7 @@ DEFAULTS_SEPARATOR_TEXT = "Изменить значения"
 CALCULATING_TEXT = "Рассчитываю, подождите..."
 STT_TOO_SHORT_TEXT = "Не расслышал, повторите или напишите текстом."
 STT_MIN_LENGTH = 10
-TEXT_INTAKE_COLLECT_SECONDS = 2.0
+TEXT_INTAKE_COLLECT_SECONDS = 8.0
 LLM_TIMEOUT_MINUTES = max(1, math.ceil(llm.OLLAMA_TIMEOUT / 60))
 LLM_PROCESSING_TEXT = (
     f"⏳ Обрабатываю Ваш запрос. На размышление потрачу до {LLM_TIMEOUT_MINUTES} мин."
@@ -81,6 +82,16 @@ def should_confirm(field: llm.ExtractedField, field_name: str, product_config: A
     return field.source == "llm" and field_name in critical_fields
 
 
+_NAVIGATION_INTENTS = frozenset([
+    "новая заявка", "новый расчёт", "новый расчет", "расчёт", "расчет",
+    "заявка", "привет", "начать", "старт", "start", "привет",
+])
+
+
+def _is_navigation_intent(text: str) -> bool:
+    return text.strip().casefold() in _NAVIGATION_INTENTS
+
+
 def _llm_processing_text() -> str:
     status = stt_llm_queue.status_for_next_job()
     if status.state == "queued":
@@ -94,6 +105,12 @@ def _llm_processing_text() -> str:
 def _build_processing_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[[InlineKeyboardButton(text=CANCEL_PROCESSING_TEXT, callback_data="cancel_processing")]]
+    )
+
+
+def _build_intake_collecting_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="Готово ✓", callback_data="intake_ready")]]
     )
 
 
@@ -125,14 +142,33 @@ def _field_label(param_name: str) -> str:
     return labels.get(param_name, param_name)
 
 
+_FIELD_EMOJI: dict[str, str] = {
+    "object_name": "🏗️",
+    "client_name": "👤",
+    "client_phone": "📞",
+    "delivery_date": "📅",
+    "delivery_city": "🚚",
+    "quantity": "🔢",
+    "ширина": "↔️",
+    "высота": "↕️",
+    "глубина": "↗️",
+    "цвет": "🫟",
+    "тип_короба": "🔹",
+    "толщина_кассеты": "🔸",
+    "толщина_фасада": "📐",
+    "размеры_короба": "📏",
+    "длина": "📏",
+}
+
 def _render_missing_prompt(missing: list[str]) -> str:
     unique_missing = list(dict.fromkeys(missing))
     if len(unique_missing) == 1:
         return _question_for(unique_missing[0])
 
-    lines = ["Нужно уточнить несколько данных для расчёта:"]
+    lines = ["Уточните пожалуйста несколько данных для расчёта:"]
     for item in unique_missing:
-        lines.append(f"- {_field_label(item)}")
+        emoji = _FIELD_EMOJI.get(item, "•")
+        lines.append(f"{emoji} {_field_label(item)}")
 
     example_parts: list[str] = []
     for item in unique_missing:
@@ -155,13 +191,14 @@ def _render_missing_prompt(missing: list[str]) -> str:
             example_parts.append("Высота: 630")
             example_parts.append("Глубина: 900")
         elif item == "толщина_кассеты":
-            example_parts.append("Толщина кассеты: 0,8")
+            example_parts.append("Толщина кассеты (толщина стенок корзины короба кондиционера): 0,8")
         elif item == "толщина_фасада":
             example_parts.append("Толщина фасада (утеплитель + вент зазор): 300")
 
-    lines.append("")
-    lines.append("Можете ответить одним сообщением или голосом, например:")
-    lines.extend(example_parts)
+    if example_parts:
+        lines.append("")
+        lines.append("Можете ответить одним сообщением или голосом, например:")
+        lines.extend(example_parts)
     return "\n".join(lines)
 
 
@@ -327,20 +364,12 @@ def _looks_like_city_only_answer(answer: str, missing: list[str]) -> bool:
 def _render_completed_caption(result: dict[str, Any]) -> str:
     lines = ["✅ Заявка принята. Прикладываю готовое КП."]
 
-    request_id = result.get("request_id")
-    if request_id:
-        lines.append(f"✅ request_id: {request_id}")
-
     row = result.get("row")
     if row:
-        lines.append(f"✅ Данные внесены в CRM, строка {row}")
+        lines.append(f"✅ Данные внесены в Google Таблицы, строка {row}")
 
-    yougile_task_id = result.get("yougile_task_id")
-    if yougile_task_id:
-        lines.append(f"✅ Задача поставлена менеджеру: {yougile_task_id}")
-
-    if result.get("acceptance_result") == "accepted":
-        lines.append("✅ Артефакты проверены оркестратором")
+    if result.get("yougile_task_id"):
+        lines.append("✅ Задача поставлена в YouGile.")
 
     warnings = result.get("warnings") or []
     if warnings:
@@ -780,7 +809,11 @@ async def _store_extracted_intake_result(
 
     if missing:
         await state.set_state(IntakeForm.waiting_params)
-        return {"status": "need_params", "missing": missing}
+        result: dict[str, Any] = {"status": "need_params", "missing": missing}
+        illustration = intake_rules.illustration_for_missing(extracted.get("product_type"), missing)
+        if illustration is not None:
+            result["illustration_path"] = str(illustration)
+        return result
 
     return await _request_order_confirmation(state)
 
@@ -1361,7 +1394,7 @@ async def resume_draft(
     notify=None,
 ) -> dict[str, Any]:
     draft = await db.get_request_draft(request_id) if request_id is not None else await db.get_latest_request_draft(user_id)
-    if draft is None or int(draft["user_id"]) != int(user_id):
+    if draft is None or int(draft["user_id"]) != int(user_id) or draft.get("status") != "draft":
         return {"status": "no_draft"}
 
     order_meta = dict(draft.get("order_meta") or {})
@@ -1583,6 +1616,7 @@ async def cancel_flow(state: FSMContext) -> dict[str, Any]:
         return {"status": "no_active_request"}
     if request_id is not None:
         await db.update_request(int(request_id), "cancelled_manual")
+        await db.update_request_draft_status(int(request_id), "cancelled")
     await state.clear()
     return {"status": "cancelled_manual", "request_id": request_id}
 
@@ -1758,9 +1792,20 @@ async def _send_intake_response(message: Message, result: dict[str, Any]) -> Non
                 text = f"{result['notice']}\n\n{text}"
             option = intake_rules.option_for_missing(missing)
             reply_markup = _build_field_option_keyboard(option, edit=False) if option else None
+            parse_mode = None
             if option and option.missing_notice:
                 text = f"{option.missing_notice}\n\n{text}"
-            await message.answer(text, reply_markup=reply_markup)
+                parse_mode = "HTML"
+            illustration = result.get("illustration_path")
+            if illustration and Path(illustration).exists():
+                await message.answer_photo(
+                    FSInputFile(illustration),
+                    caption=text,
+                    reply_markup=reply_markup,
+                    parse_mode=parse_mode,
+                )
+            else:
+                await message.answer(text, reply_markup=reply_markup, parse_mode=parse_mode)
     elif status == "invalid_date":
         await message.answer("Неверный формат даты. Используйте ДД.ММ.ГГГГ.")
     elif status == "confirm_defaults":
@@ -1828,6 +1873,17 @@ async def on_cancel(message: Message, state: FSMContext) -> None:
     await message.answer("Отменить текущую заявку?", reply_markup=_build_cancel_keyboard())
 
 
+@router.message(Command("cancelall"))
+async def on_cancel_all(message: Message, state: FSMContext) -> None:
+    user_id = message.from_user.id
+    await state.clear()
+    cancelled = await db.cancel_all_active_requests(user_id)
+    if cancelled:
+        await message.answer(f"Все заявки сброшены ({cancelled} шт.). Можно отправить новую заявку.")
+    else:
+        await message.answer("Активных заявок не было. Можно отправить новую заявку.")
+
+
 @router.message(IntakeForm.waiting_params, F.text)
 async def on_waiting_param(message: Message, state: FSMContext) -> None:
     await _handle_waiting_param_input(message, state, message.text or "")
@@ -1859,7 +1915,11 @@ async def _handle_waiting_param_input(message: Message, state: FSMContext, text:
             text = f"{result['notice']}\n\n{text}"
         option = intake_rules.option_for_missing(result["missing"])
         reply_markup = _build_field_option_keyboard(option, edit=False) if option else None
-        await message.answer(text, reply_markup=reply_markup)
+        parse_mode = None
+        if option and option.missing_notice:
+            text = f"{option.missing_notice}\n\n{text}"
+            parse_mode = "HTML"
+        await message.answer(text, reply_markup=reply_markup, parse_mode=parse_mode)
         return
 
     confirmation = await _request_order_confirmation(state)
@@ -1898,12 +1958,15 @@ async def _append_intake_text_part(state: FSMContext, text: str) -> None:
 async def _wait_for_stable_intake_text(state: FSMContext) -> bool:
     while True:
         data = await state.get_data()
+        if data.get("intake_ready"):
+            await state.update_data(intake_ready=False)
+            return True
         updated_at = float(data.get("intake_collect_updated_at") or 0)
         elapsed = time.monotonic() - updated_at
         remaining = TEXT_INTAKE_COLLECT_SECONDS - elapsed
         if remaining <= 0:
             return True
-        await asyncio.sleep(remaining)
+        await asyncio.sleep(min(remaining, 0.5))
 
 
 @router.callback_query(IntakeForm.waiting_defaults_confirm, F.data == "defaults_keep")
@@ -2526,12 +2589,23 @@ async def on_text(message: Message, state: FSMContext) -> None:
             return
         await state.set_state(IntakeForm.waiting_intake_collect)
         await _append_intake_text_part(state, message.text or "")
+    await message.answer(
+        "📋 Принимаю заявку. Отправьте все данные и нажмите Готово.",
+        reply_markup=_build_intake_collecting_keyboard(),
+    )
     if not await _wait_for_stable_intake_text(state):
+        return
+    current = await state.get_state()
+    if current not in (IntakeForm.waiting_intake_collect, IntakeForm.waiting_intake_collect.state):
         return
     data = await state.get_data()
     combined_text = "\n".join(str(part) for part in data.get("intake_text_parts") or []).strip()
     await state.update_data(intake_text_parts=[], intake_collect_updated_at=None)
     if await _offer_resume_if_needed(message, state, combined_text):
+        return
+    if _is_navigation_intent(combined_text):
+        await state.clear()
+        await message.answer("Отправьте данные по заявке текстом или голосом.")
         return
     await message.answer(_llm_processing_text(), reply_markup=_build_processing_keyboard())
     result = await start_intake_flow(
@@ -2546,6 +2620,12 @@ async def on_text(message: Message, state: FSMContext) -> None:
 @router.message(IntakeForm.waiting_intake_collect, F.text & ~F.text.startswith("/"))
 async def on_collecting_intake_text(message: Message, state: FSMContext) -> None:
     await _append_intake_text_part(state, message.text or "")
+
+
+@router.callback_query(IntakeForm.waiting_intake_collect, F.data == "intake_ready")
+async def on_intake_ready(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.update_data(intake_ready=True)
+    await callback.answer("Обрабатываю...")
 
 
 @router.callback_query(IntakeForm.waiting_cancel_confirm, F.data == "cancel_confirm_yes")

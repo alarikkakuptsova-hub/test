@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from bot.products import ac_boxes, registry
@@ -8,6 +9,8 @@ from bot.products.colors import normalize_color
 
 
 TOO_MANY_AC_BOX_POSITIONS = "too_many_ac_box_positions"
+AC_BOX_ILLUSTRATION = Path(__file__).parent.parent.parent / "calculators" / "Размеры корзины кондиционера.png"
+AC_BOX_DIMENSION_FIELDS = frozenset({"размеры_короба", "ширина", "высота", "глубина"})
 
 
 @dataclass(frozen=True)
@@ -87,6 +90,16 @@ def option_value_from_callback(callback_data: str) -> str | None:
                 if callback_data in (choice.callback_data, choice.edit_callback_data):
                     return choice.value
     return None
+
+
+def illustration_for_missing(product_type: str | None, missing: list[str]) -> Path | None:
+    if product_type != registry.PRODUCT_AC_BOXES:
+        return None
+    if not AC_BOX_DIMENSION_FIELDS.intersection(missing):
+        return None
+    if not AC_BOX_ILLUSTRATION.exists():
+        return None
+    return AC_BOX_ILLUSTRATION
 
 
 def set_ac_box_variant(params: dict[str, Any], variant: str) -> dict[str, Any]:
@@ -271,10 +284,11 @@ PRODUCT_RULES: dict[str, ProductIntakeRules] = {
                 field_name="тип_короба",
                 prompt="Выберите тип короба.",
                 missing_notice=(
-                    "Для коробов кондиционеров выберите тип расчёта.\n"
-                    "По умолчанию предлагаем короб с удлинителем: он используется для зданий с навесными "
-                    "вентилируемыми фасадами.\n"
-                    "Без удлинителя используется при монтаже на стену без утеплителя."
+                    "Для расчёта\n"
+                    "Выберите тип удлинителя для короба кондиционера.\n"
+                    "✅ <b>С удлинителем</b>  - по умолчанию\n"
+                    "Он используется для зданий с навесными вентилируемыми фасадами.\n"
+                    "✅ <b>Без удлинителя</b>  -  при монтаже на стену без утеплителя (бетон, кирпич)."
                 ),
                 choices=(
                     FieldOptionChoice(

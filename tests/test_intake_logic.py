@@ -9,6 +9,12 @@ from bot.handlers import intake
 from bot.products.fixtures import build_product_intake_fixtures
 from bot.products import registry
 from bot.states import IntakeForm
+from tests._intake_harness.bot_session import (
+    DummyBot,
+    DummyState,
+    FakeCallback as DummyCallback,
+    FakeMessage as DummyMessage,
+)
 
 
 def _write_valid_pdf(path: Path, text: str = "test offer") -> None:
@@ -80,62 +86,6 @@ def _fake_fitz_for_page_image(page_image):
             return FakeDoc()
 
     return FakeFitz
-
-
-class DummyState:
-    def __init__(self):
-        self.data = {}
-        self.state = None
-
-    async def update_data(self, **kwargs):
-        self.data.update(kwargs)
-
-    async def get_data(self):
-        return dict(self.data)
-
-    async def get_state(self):
-        return self.state
-
-    async def set_state(self, value):
-        self.state = value
-
-    async def clear(self):
-        self.data.clear()
-        self.state = None
-
-
-class DummyBot:
-    def __init__(self):
-        self.sent_messages = []
-
-    async def send_message(self, chat_id, text, **kwargs):
-        self.sent_messages.append((chat_id, text, kwargs))
-
-
-class DummyMessage:
-    def __init__(self, user_id=1, text=None):
-        self.answers = []
-        self.documents = []
-        self.from_user = type('User', (), {'id': user_id})()
-        self.text = text
-        self.bot = DummyBot()
-
-    async def answer(self, text, **kwargs):
-        self.answers.append((text, kwargs))
-
-    async def answer_document(self, document, caption=None, **kwargs):
-        self.documents.append((document, caption, kwargs))
-
-
-class DummyCallback:
-    def __init__(self, data, message=None, user_id=1):
-        self.data = data
-        self.message = message
-        self.from_user = type('User', (), {'id': user_id})()
-        self.answers = []
-
-    async def answer(self, text=None, **kwargs):
-        self.answers.append((text, kwargs))
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -310,7 +260,7 @@ async def test_product_choice_reparses_pending_text_with_selected_product(monkey
         )
     ]
     assert message.answers[0][0] == 'думаю до 5 мин'
-    assert message.answers[1][0].startswith('Для коробов кондиционеров выберите тип расчёта')
+    assert message.answers[1][0].startswith('Для расчёта')
     assert state.state == IntakeForm.waiting_params
     assert state.data['params'] == {'ширина': '570', 'высота': '630', 'глубина': '900'}
     assert state.data['quantity'] == 240
@@ -360,13 +310,17 @@ async def test_product_choice_unknown_text_keeps_buttons():
 async def test_cancel_updates_request_status():
     state = DummyState()
     request_id = await db.create_request(user_id=5, product_type='Ограждения для застеклённых лоджий', status='started')
+    await db.save_request_draft(request_id, 5, 'Ограждения для застеклённых лоджий', {}, {}, status='draft')
     await state.update_data(request_id=request_id)
 
     result = await intake.cancel_flow(state)
     requests = await db.get_requests_for_report(__import__('datetime').date.today(), __import__('datetime').date.today())
+    draft = await db.get_request_draft(request_id)
 
     assert result['status'] == 'cancelled_manual'
     assert requests[0]['status'] == 'cancelled_manual'
+    assert draft is not None
+    assert draft['status'] == 'cancelled'
 
 
 @pytest.mark.asyncio
@@ -1270,13 +1224,71 @@ async def test_answer_missing_param_rejects_invalid_delivery_date():
 def test_render_missing_prompt_groups_multiple_questions():
     prompt = intake._render_missing_prompt(['client_name', 'object_name', 'delivery_date', 'delivery_city'])
 
-    assert 'Нужно уточнить несколько данных' in prompt
-    assert '- Клиент' in prompt
-    assert '- Объект' in prompt
-    assert '- Желаемая дата поставки' in prompt
-    assert '- Город поставки' in prompt
+    assert 'Уточните пожалуйста несколько данных' in prompt
+    assert 'Клиент' in prompt
+    assert 'Объект' in prompt
+    assert 'Желаемая дата поставки' in prompt
+    assert 'Город поставки' in prompt
     assert 'Клиент: ООО Пример' in prompt
     assert '\nОбъект: ЖК Пример\n' in prompt
+
+
+def test_completed_caption_stays_business_focused():
+    caption = intake._render_completed_caption(
+        {
+            'status': 'completed',
+            'request_id': 55,
+            'row': 112,
+            'yougile_task_id': 'ad730a1e-39cb-4b49-b9a2-714f5021b007',
+            'acceptance_result': 'accepted',
+        }
+    )
+
+    assert 'КП' in caption
+    assert 'Google Таблицы' in caption
+    assert 'YouGile' in caption
+    assert 'request_id' not in caption
+    assert 'ad730a1e' not in caption
+    assert 'Артефакты' not in caption
+    assert 'оркестратор' not in caption
+
+
+@pytest.mark.asyncio
+async def test_ac_box_illustration_is_sent_only_on_initial_missing_prompt(monkeypatch, tmp_path):
+    illustration = tmp_path / 'ac-box.png'
+    _write_png(illustration, (80, 80, 80))
+    monkeypatch.setattr(intake.intake_rules, 'AC_BOX_ILLUSTRATION', illustration)
+
+    initial = DummyMessage()
+    await intake._send_intake_response(
+        initial,
+        {
+            'status': 'need_params',
+            'missing': ['delivery_city', 'ширина', 'высота', 'глубина'],
+            'illustration_path': str(illustration),
+        },
+    )
+
+    assert len(initial.photos) == 1
+    assert initial.answers == []
+
+    state = DummyState()
+    follow_up = DummyMessage(text='Сергиев посад')
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        missing=['delivery_city', 'ширина', 'высота', 'глубина'],
+        params={},
+        retry_counts={},
+        delivery_city=None,
+    )
+
+    await intake._handle_waiting_param_input(follow_up, state, 'Сергиев посад')
+    data = await state.get_data()
+
+    assert data['delivery_city'] == 'Сергиев Посад'
+    assert follow_up.photos == []
+    assert len(follow_up.answers) == 1
+    assert 'Ширина' in follow_up.answers[0][0]
 
 
 def test_llm_processing_text_mentions_queue_when_busy(monkeypatch):
@@ -2253,6 +2265,67 @@ async def test_new_text_offers_resume_when_draft_exists():
 
 
 @pytest.mark.asyncio
+async def test_new_text_does_not_offer_resume_for_cancelled_draft():
+    state = DummyState()
+    message = DummyMessage(user_id=5, text='Новая заявка')
+    request_id = await db.create_request(user_id=5)
+    await db.save_request_draft(
+        request_id=request_id,
+        user_id=5,
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        params={'длина': '2000'},
+        order_meta={'client_name': 'ООО Ромашка'},
+        status='cancelled',
+    )
+
+    handled = await intake._offer_resume_if_needed(message, state, 'Новая заявка')
+
+    assert handled is False
+    assert state.state is None
+    assert message.answers == []
+
+
+@pytest.mark.asyncio
+async def test_cancelall_then_new_ready_intake_does_not_offer_cancelled_draft(monkeypatch):
+    state = DummyState()
+    old_request_id = await db.create_request(user_id=5)
+    await db.save_request_draft(
+        request_id=old_request_id,
+        user_id=5,
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={'ширина': '500'},
+        order_meta={'client_name': 'ООО Старый заказ'},
+        status='draft',
+    )
+    await state.update_data(request_id=old_request_id)
+    await state.set_state(IntakeForm.waiting_params)
+
+    cancel_message = DummyMessage(user_id=5, text='/cancelall')
+    await intake.on_cancel_all(cancel_message, state)
+
+    calls = []
+
+    async def fake_start(user_id, text, state, **kwargs):
+        calls.append((user_id, text))
+        return {'status': 'need_params', 'missing': ['client_name']}
+
+    monkeypatch.setattr(intake, '_wait_for_stable_intake_text', lambda state: _async_value(True))
+    monkeypatch.setattr(intake, 'start_intake_flow', fake_start)
+
+    new_message = DummyMessage(user_id=5, text='посчитай короба 50 штук белые')
+    await intake.on_text(new_message, state)
+    draft = await db.get_request_draft(old_request_id)
+    state_data = await state.get_data()
+    answers = [text for text, _kwargs in new_message.answers]
+
+    assert draft is not None
+    assert draft['status'] == 'cancelled'
+    assert calls == [(5, 'посчитай короба 50 штук белые')]
+    assert 'pending_resume_request_id' not in state_data
+    assert not any('Есть незавершённая заявка' in text for text in answers)
+
+
+@pytest.mark.asyncio
 async def test_resume_new_starts_pending_text(monkeypatch):
     state = DummyState()
     message = DummyMessage(user_id=5)
@@ -2325,11 +2398,13 @@ async def test_completed_response_sends_pdf_when_file_exists():
 
         assert len(message.documents) == 1
         assert 'КП' in message.documents[0][1]
-        assert 'request_id: 55' in message.documents[0][1]
         assert 'строка 112' in message.documents[0][1]
-        assert 'CRM' in message.documents[0][1]
-        assert 'менеджеру' in message.documents[0][1]
-        assert 'Артефакты проверены оркестратором' in message.documents[0][1]
+        assert 'Google Таблицы' in message.documents[0][1]
+        assert 'YouGile' in message.documents[0][1]
+        assert 'request_id' not in message.documents[0][1]
+        assert 'task-123' not in message.documents[0][1]
+        assert 'Артефакты' not in message.documents[0][1]
+        assert 'оркестратором' not in message.documents[0][1]
         assert message.answers == []
     finally:
         if pdf_path.exists():

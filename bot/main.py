@@ -61,7 +61,8 @@ async def _set_commands(bot: Bot) -> None:
     user_commands = [
         BotCommand(command="start", description="Начать работу"),
         BotCommand(command="getaccess", description="Запросить доступ"),
-        BotCommand(command="cancel", description="Отменить"),
+        BotCommand(command="cancel", description="Отменить текущую заявку"),
+        BotCommand(command="cancelall", description="Сбросить все заявки"),
     ]
     admin_commands = user_commands + [
         BotCommand(command="adduser", description="Добавить пользователя"),

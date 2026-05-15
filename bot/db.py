@@ -266,7 +266,7 @@ async def get_latest_request_draft(user_id: int) -> dict[str, Any] | None:
         SELECT request_id, user_id, product_type, params_json, order_meta_json,
                drawing_path, status, saved_at, updated_at
         FROM request_drafts
-        WHERE user_id = ? AND status != 'completed'
+        WHERE user_id = ? AND status = 'draft'
         ORDER BY updated_at DESC, request_id DESC
         LIMIT 1
         """,
@@ -290,6 +290,28 @@ async def update_request_draft_status(request_id: int, status: str) -> None:
         """,
         (status, _utc_now(), request_id),
     )
+
+
+async def cancel_all_active_requests(user_id: int) -> int:
+    connection = await _get_connection()
+    cursor = await connection.execute(
+        """
+        UPDATE requests SET status = 'cancelled_manual'
+        WHERE user_id = ? AND status NOT IN ('completed', 'cancelled_manual', 'cancelled_timeout')
+        """,
+        (user_id,),
+    )
+    cancelled = cursor.rowcount
+    await connection.execute(
+        """
+        UPDATE request_drafts SET status = 'cancelled', updated_at = ?
+        WHERE status NOT IN ('completed', 'cancelled')
+          AND request_id IN (SELECT id FROM requests WHERE user_id = ?)
+        """,
+        (_utc_now(), user_id),
+    )
+    await connection.commit()
+    return cancelled
 
 
 async def log_operation(

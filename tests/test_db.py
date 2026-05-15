@@ -114,6 +114,17 @@ async def test_get_latest_request_draft_ignores_completed():
 
 
 @pytest.mark.asyncio
+async def test_get_latest_request_draft_ignores_cancelled():
+    request_id = await db.create_request(user_id=10, product_type="Балконы")
+    await db.save_request_draft(request_id, 10, "Балконы", {"a": "1"}, {}, status="draft")
+    await db.update_request_draft_status(request_id, "cancelled")
+
+    draft = await db.get_latest_request_draft(10)
+
+    assert draft is None
+
+
+@pytest.mark.asyncio
 async def test_operation_log_is_append_only_and_tracks_completed_stages():
     request_id = await db.create_request(user_id=10, product_type="Балконы")
 
