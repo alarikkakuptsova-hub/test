@@ -62,6 +62,8 @@ the orchestrator checks the selected skills' acceptance criteria.
 - Scoped changed files list.
 - Verification evidence from scaffold, product, LLM, and pre-deploy gates.
 - Selected skills and acceptance result.
+- User-facing output stability check when Telegram messages/reports/images are
+  touched.
 - Unresolved business questions or confirmation requests.
 
 ## Roles
@@ -184,6 +186,19 @@ If any fact is unknown, ask one focused question or mark the task `Blocked`.
 7. Update `bot/products/fixtures.py` only when new required parameter examples are needed.
 8. Update deterministic extraction in `bot/services/llm.py` only when tests prove the current extractor cannot parse confirmed manager wording.
 9. Keep Telegram UX stable unless the requested product behavior requires a visible change and the user confirms it.
+   For any change touching manager/admin Telegram text, report captions,
+   buttons, images, or completion summaries, run the user-facing output
+   stability check:
+   - ordinary successful completion reports must mention only the
+     business-visible results: КП, Google Sheets, and YouGile
+   - ordinary successful completion reports must not expose internal
+     `request_id`, UUIDs, orchestrator/acceptance wording, selected skills, or
+     debug identifiers
+   - product illustration images may appear as an initial clarification aid,
+     but repeated follow-up clarifications must not resend the same image
+     unless the user explicitly requested that behavior
+   - any intentional visible wording/image/report change needs explicit user
+     confirmation before acceptance.
 10. Run gates:
    ```powershell
    python scripts/llm_quality.py
@@ -195,10 +210,15 @@ If any fact is unknown, ask one focused question or mark the task `Blocked`.
    - fixtures cover every required param
    - dry-run/intake flow still reaches confirmation
    - no admin-only command became visible to normal users
+   - manager/admin Telegram output stayed stable or the exact visible change
+     was explicitly approved
+   - successful completion reports do not leak internal IDs, UUIDs,
+     orchestrator/acceptance evidence, selected skills, or debug details
    - no roadmap file changed without explicit confirmation
 12. Run the acceptance check against every selected skill:
     - compare outputs with each skill's acceptance criteria
     - verify required commands/tests or document why they could not run
+    - verify user-facing output stability for every Telegram-facing change
     - classify the result as `needs_rework`, `blocked`, `manual_required`, or
       `accepted`
 13. If the result is `needs_rework`, send the work back through the smallest
@@ -222,6 +242,8 @@ Ask for explicit confirmation before:
 - changing `docs/improvement-roadmap.md`
 - adding or changing product business rules not already documented
 - changing Telegram manager UX text, buttons, or menu visibility
+- adding/removing manager/admin report lines, completion captions, images, or
+  visible acceptance/debug evidence
 - choosing a default calculator variant when the rule is ambiguous
 - running real external side effects outside dry-run
 - deleting files, moving calculators, or changing calculator storage paths
@@ -233,6 +255,8 @@ Do not stop for confirmation when only adding tests, registry visibility for con
 - Unknown required product facts: `blocked` until the requester provides them.
 - Ambiguous product business rules: `manual_required` for an explicit decision.
 - Failed tests or acceptance criteria: `needs_rework`.
+- Unapproved manager/admin-visible Telegram output changes, repeated unwanted
+  images, or leaked internal IDs/acceptance evidence: `needs_rework`.
 - Missing calculator files, credentials, or inaccessible external systems:
   `blocked` when local rework cannot resolve them.
 - Planned-but-missing selected skills: record the gap and use the roadmap

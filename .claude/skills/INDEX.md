@@ -70,8 +70,9 @@ Full skill bodies must follow [SKILL_TEMPLATE.md](SKILL_TEMPLATE.md).
   results, unresolved questions, and final product readiness status.
 - `acceptance_summary`: Product metadata lives in ProductConfig, aliases are
   backed by product-alias-researcher/Faraday handoff, fixtures and extraction
-  are covered, required calculator files are visible, and product QA gates pass
-  or blockers are documented.
+  are covered, required calculator files are visible, user-facing Telegram
+  output stayed stable or was explicitly approved, and product QA gates pass or
+  blockers are documented.
 - `failure_handling`: Unknown product facts, ambiguous business rules, missing
   calculators, or failed gates produce `blocked`/awaiting-confirmation rather
   than a completed product change.
@@ -167,13 +168,16 @@ Full skill bodies must follow [SKILL_TEMPLATE.md](SKILL_TEMPLATE.md).
 - `when_to_use`: Final verification for commercial offers, PDFs, Excel files,
   Google Sheets updates, YouGile cards/uploads, and manager completion reports.
 - `owns`: Artifact manifest, required local files, external operation states,
-  warnings for optional artifacts, and blockers for missing required artifacts.
+  user-facing output stability, warnings for optional artifacts, and blockers
+  for missing required artifacts.
 - `inputs`: Request draft, operation log, expected artifacts, generated files,
   Sheets row result, YouGile card/upload results, and manager report text.
-- `outputs`: Accepted/blocked/manual-required QA status with evidence and
-  remaining warnings.
+- `outputs`: Accepted/blocked/manual-required QA status with internal evidence,
+  user-facing output stability result, and remaining warnings.
 - `acceptance_summary`: Required artifacts exist, required external operations
-  are completed/already-exist, and missing required artifacts block completion.
+  are completed/already-exist, ordinary manager/admin success reports do not
+  leak internal IDs/acceptance evidence, and missing required artifacts block
+  completion.
 - `failure_handling`: Missing required artifacts or failed external operations
   produce rework or `blocked`; optional misses are reported as warnings.
 - `verification`: PDF renderability, filesystem checks, operation_log status,

@@ -321,6 +321,10 @@ done by executor -> checked by orchestrator -> not accepted -> rework
 ```
 
 - QA report включает selected skills, verification evidence, warnings и blockers
+- `scripts/orchestrator_gate.py` делает этот слой исполняемым: запускает
+  `product_orchestrator.py --all` и целевые регрессии по delivery city,
+  отменённым drafts, manager-facing success captions и повторным иллюстрациям
+  перед полным pre-deploy прогоном
 - Успешные повторяемые находки сначала попадают в project patterns/decisions,
   затем повышаются до skill contract, когда становятся обязательным поведением
 - Human review нужен для business/product decisions, а не как первая линия

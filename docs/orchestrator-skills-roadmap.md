@@ -215,6 +215,8 @@ Acceptance criteria:
   status.
 - Missing optional artifacts are reported as warnings.
 - Missing required artifacts block final delivery.
+- Internal acceptance evidence stays in the QA report and must not leak into
+  ordinary manager/admin-facing success messages.
 
 Done when:
 
@@ -329,8 +331,11 @@ Deliverables:
 - Run runtime artifact acceptance before `completed` status.
 - Return `artifact_acceptance` + retry when required artifacts or operation
   stages are missing.
-- Include selected runtime skills and acceptance result in the result payload.
-- Add manager/admin-visible acceptance evidence.
+- Include selected runtime skills and acceptance result in the internal result
+  payload.
+- Keep manager/admin-facing success reports business-focused: КП, Google
+  Sheets, and YouGile only, with no internal request IDs, UUIDs, selected
+  skills, or orchestrator/acceptance wording unless explicitly approved.
 - Add retry regression for acceptance gaps, proving that retry repairs the
   missing artifact without duplicating completed external stages.
 
@@ -345,8 +350,8 @@ Done when:
 Completed deliverables:
 
 - Added `_accept_order_artifacts()` to the intake runtime path.
-- Completion now includes `selected_skills`, `acceptance_result`, artifact
-  manifest, and warnings.
+- Internal completion payload now includes `selected_skills`,
+  `acceptance_result`, artifact manifest, and warnings.
 - `artifact_acceptance` errors notify admins with blockers, selected skills,
   warnings, and retry affordance.
 - Added targeted regressions in `tests/test_intake_logic.py`.

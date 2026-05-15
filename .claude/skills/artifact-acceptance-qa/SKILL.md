@@ -18,6 +18,8 @@ external operations are completed or reused, and blockers are reported.
 - A retry/resume path must prove completed external operations were reused.
 - A drawing exists and final artifacts must include/upload it.
 - The manager-facing completion report needs evidence, warnings, or blockers.
+- A change touches manager/admin-facing completion text, report captions,
+  images, or visible Telegram output.
 
 ## Inputs
 
@@ -29,6 +31,8 @@ external operations are completed or reused, and blockers are reported.
 - Google Sheets row/update result.
 - YouGile card, PDF upload, and drawing upload results.
 - Manager-facing final report text.
+- Any explicit user approval for intentional manager/admin-visible wording,
+  image, or report changes.
 
 ## Outputs
 
@@ -38,6 +42,7 @@ external operations are completed or reused, and blockers are reported.
 - Warnings for optional missing artifacts.
 - Blockers for missing required artifacts or failed external operations.
 - Rework targets when a retry can fix the failure.
+- User-facing output stability result for manager/admin Telegram messages.
 
 ## Workflow
 
@@ -58,8 +63,16 @@ external operations are completed or reused, and blockers are reported.
    - documented `already_exists`/reused stage is accepted
    - missing or failed required stages are not accepted.
 5. Confirm optional artifacts are reported as warnings rather than hidden.
-6. Confirm the manager-facing report includes useful evidence and blockers.
-7. Classify the result:
+6. Confirm the internal QA report includes useful evidence and blockers.
+7. Confirm the ordinary manager-facing success report stays business-focused:
+   КП, Google Sheets, and YouGile only. Internal `request_id`,
+   orchestrator/acceptance wording, selected skills, UUIDs, and debug IDs must
+   not appear in ordinary success captions.
+8. Confirm manager/admin-visible wording, buttons, images, and report lines did
+   not change unless explicitly approved by the user. Product illustration
+   images may be used as an initial clarification aid, but repeated follow-up
+   clarifications must not resend the same image unless requested.
+9. Classify the result:
    - `accepted` when all required checks pass
    - `needs_rework` when retrying code or an operation should fix the issue
    - `blocked` when credentials/access/files/environment prevent completion
@@ -94,8 +107,13 @@ external operations are completed or reused, and blockers are reported.
 - Missing optional artifacts are visible warnings.
 - Missing required artifacts or failed required operations block final
   completion.
-- Final report includes selected skills, acceptance result, verification
+- Internal QA report includes selected skills, acceptance result, verification
   evidence, warnings, and blockers.
+- Ordinary manager/admin-facing success reports do not expose selected skills,
+  acceptance result, orchestrator wording, internal `request_id`, UUIDs, or
+  debug identifiers.
+- Manager/admin-facing wording, images, buttons, and report lines stay stable
+  unless the user explicitly approved the visible change.
 - Retry after `needs_rework` repairs only the missing artifact/operation and
   reuses completed external stages instead of creating duplicate CRM, Sheets,
   or YouGile records.
@@ -115,6 +133,8 @@ external operations are completed or reused, and blockers are reported.
 - Unverifiable visual content: `manual_required` with exact inspection target.
 - Optional artifact missing: warning only, unless the selected skill marks it as
   required.
+- User-facing output regression or leaked internal acceptance/debug evidence:
+  `needs_rework` until reverted or explicitly approved.
 
 ## Verification Commands/Tests
 

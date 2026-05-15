@@ -164,6 +164,11 @@ flowchart TD
   request complete.
 - Google Sheets writes internal `request_id` to column `D` and looks it up before inserting a new product row.
 - `/resume [request_id]` restores an unfinished draft and continues remaining steps.
+- `/resume` and automatic resume prompts restore only drafts with
+  `status='draft'`; cancelled drafts are not offered as unfinished requests.
+- `/cancelall` clears the current FSM state, marks all active requests for the
+  manager as `cancelled_manual`, and marks related non-completed drafts as
+  `cancelled`.
 - `/dryrun <request text>` runs extraction/FSM validation without contacts, Excel, Sheets, or YouGile side effects.
 - `/stats [days]` gives admin a SQLite-backed business summary.
 - `OLLAMA_MODEL` controls the local Ollama model; use `python scripts/local_model_quality.py <model>` to compare extraction quality.
@@ -171,6 +176,18 @@ flowchart TD
   Хабаровск`, `Поставка на объект во Владивосток`, and `Отгрузка до Артема`
   deterministically, while avoiding false positives from object names such as
   `ЖК Владивосток`.
+- Ordinary manager/admin-facing success reports stay business-focused: КП,
+  Google Sheets, and YouGile only. Internal `request_id`, UUIDs, selected
+  skills, orchestrator/acceptance wording, and debug identifiers stay in
+  internal logs/QA payloads.
+- Product illustration images may be sent as the first clarification aid, but
+  repeated follow-up clarifications must not resend the same image unless this
+  is explicitly requested.
+- `scripts/orchestrator_gate.py` is the executable orchestrator layer in the
+  QA path. It runs product readiness for every registered product and targeted
+  regressions for delivery-city recognition, cancelled draft resume prompts,
+  manager-facing success captions, and repeated product illustrations before
+  the full pre-deploy test suite.
 
 ## Real flow verification
 
@@ -193,3 +210,9 @@ flowchart TD
 - 2026-05-13 balcony / `Ограждения для незадымляемых переходов` manager edit follow-up: confirmation/edit menus include default fields such as `Высота общая` and `Цвет`, so the manager can change height after parsing. Manager-facing summaries render Russian values (`Тип короба: с удлинителем`, `Цвет: RAL 9005`, `Высота общая: 1250 мм`) and must not leak internal enum values such as `with_extension`.
 - 2026-05-13 balcony / `Ограждения для незадымляемых переходов` drawing follow-up: if a КП workbook has no named drawing range and no visible `место для чертежа` placeholder, Excel insertion uses the right-side fallback area of the КП sheet for these products. The drawing is still uploaded to YouGile separately as before.
 - 2026-05-13 live QA follow-up: every product path asks `Есть чертёж для этой заявки?` before external writes, including after keeping defaults or changing default height/color. YouGile document notes use clickable filenames, not visible raw URLs.
+- 2026-05-15 manager-level reset/report UX follow-up: `/cancelall` no longer
+  allows cancelled drafts to reappear as unfinished requests after pressing
+  `Готово`. Success captions no longer expose `request_id`, YouGile UUIDs, or
+  orchestrator/acceptance evidence; those details remain internal. AC-box
+  illustration images are limited to the initial missing-fields prompt and are
+  not repeated on every clarification.
