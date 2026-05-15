@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 from datetime import date, timedelta
 
+from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
@@ -9,40 +11,73 @@ from bot.config import config
 from bot.handlers import digest
 from bot.services import reporting
 
+_SCHEDULER_DB_PATH = os.path.join(config.DATA_DIR, "scheduler.db")
+_JOB_DEFAULTS = {"misfire_grace_time": 3600, "coalesce": True}
+
+_bot = None
+
 
 def create_scheduler(bot) -> AsyncIOScheduler:
-    scheduler = AsyncIOScheduler(timezone="Asia/Vladivostok")
+    global _bot
+    _bot = bot
+
+    jobstores = {"default": SQLAlchemyJobStore(url=f"sqlite:///{_SCHEDULER_DB_PATH}")}
+    scheduler = AsyncIOScheduler(
+        jobstores=jobstores,
+        job_defaults=_JOB_DEFAULTS,
+        timezone="Asia/Vladivostok",
+    )
     scheduler.add_job(
-        digest.send_morning_digest,
+        _morning_digest,
         CronTrigger(day_of_week="mon-fri", hour=9, minute=0, timezone="Asia/Vladivostok"),
-        args=[bot],
         id="morning_digest",
+        replace_existing=True,
     )
     scheduler.add_job(
-        digest.send_evening_digest,
+        _evening_digest,
         CronTrigger(day_of_week="mon-fri", hour=18, minute=0, timezone="Asia/Vladivostok"),
-        args=[bot],
         id="evening_digest",
+        replace_existing=True,
     )
     scheduler.add_job(
-        send_daily_report,
+        _daily_report,
         CronTrigger(day_of_week="mon-fri", hour=18, minute=0, timezone="Asia/Vladivostok"),
-        args=[bot],
         id="daily_report",
+        replace_existing=True,
     )
     scheduler.add_job(
-        send_weekly_report,
+        _weekly_report,
         CronTrigger(day_of_week="fri", hour=18, minute=0, timezone="Asia/Vladivostok"),
-        args=[bot],
         id="weekly_report",
+        replace_existing=True,
     )
     scheduler.add_job(
-        send_monthly_report,
+        _monthly_report,
         CronTrigger(day="last", hour=18, minute=0, timezone="Asia/Vladivostok"),
-        args=[bot],
         id="monthly_report",
+        replace_existing=True,
     )
     return scheduler
+
+
+async def _morning_digest() -> None:
+    await digest.send_morning_digest(_bot)
+
+
+async def _evening_digest() -> None:
+    await digest.send_evening_digest(_bot)
+
+
+async def _daily_report() -> None:
+    await send_daily_report(_bot)
+
+
+async def _weekly_report() -> None:
+    await send_weekly_report(_bot)
+
+
+async def _monthly_report() -> None:
+    await send_monthly_report(_bot)
 
 
 async def send_daily_report(bot) -> str:

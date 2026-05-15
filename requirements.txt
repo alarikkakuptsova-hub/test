@@ -8,6 +8,7 @@ google-auth
 aiohttp
 aiosqlite
 apscheduler==3.*
+sqlalchemy
 pydantic-settings
 PyMuPDF
 pytest
