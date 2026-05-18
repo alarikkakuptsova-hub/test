@@ -653,6 +653,32 @@ async def test_ac_boxes_ordered_dimensions_answer_fills_width_height_depth():
     assert '_dimensions_order_unconfirmed' not in data['params']
 
 
+@pytest.mark.parametrize('answer', ['900, 600, 450', '900\n600\n450', '900 600 450'])
+@pytest.mark.asyncio
+async def test_ac_boxes_sequential_numbers_fill_fresh_dimension_fields(answer):
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={'тип_короба': 'with_extension'},
+        missing=['quantity', 'ширина', 'высота', 'глубина', 'цвет', 'толщина_фасада'],
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+    )
+
+    result = await intake.answer_missing_param(state, answer)
+    data = await state.get_data()
+
+    assert data['params']['ширина'] == '900'
+    assert data['params']['высота'] == '600'
+    assert data['params']['глубина'] == '450'
+    assert 'ширина' not in result['missing']
+    assert 'высота' not in result['missing']
+    assert 'глубина' not in result['missing']
+    assert result.get('batch_retry') is not True
+
+
 @pytest.mark.asyncio
 async def test_ac_boxes_with_extension_requires_facade_thickness():
     state = DummyState()

@@ -369,14 +369,28 @@ def _ac_box_dimensions_are_filled(params: dict[str, Any]) -> bool:
     return all(params.get(name) for name in ("ширина", "высота", "глубина"))
 
 
+_BARE_DIMENSION_TRIPLET_RE = re.compile(
+    r"^\s*\d{1,5}(?:[\s,;xх*×]+\d{1,5}){2}\s*$",
+    re.IGNORECASE,
+)
+
+
 def _apply_ordered_ac_box_dimensions_answer(answer: str, missing: list[str], params: dict[str, Any]) -> bool:
-    if "размеры_короба" not in missing:
+    needs_order_confirm = "размеры_короба" in missing
+    needs_dimension_fields = all(name in missing for name in ("ширина", "высота", "глубина"))
+    if not needs_order_confirm and not needs_dimension_fields:
         return False
     if _ac_box_dimensions_are_filled(params) and not params.get("_dimensions_order_unconfirmed"):
         return False
     values = re.findall(r"\d+", answer)
-    if len(values) < 3:
-        return False
+    if needs_order_confirm:
+        if len(values) < 3:
+            return False
+    else:
+        # Fresh request: only a message that is exactly three plain numbers
+        # (e.g. "900, 600, 450" or three lines) is read as width/height/depth.
+        if not _BARE_DIMENSION_TRIPLET_RE.match(answer):
+            return False
     params["ширина"] = values[0]
     params["высота"] = values[1]
     params["глубина"] = values[2]
