@@ -239,3 +239,10 @@ flowchart TD
   answers such as `ООО Маринад` are no longer accepted as `delivery_city`.
   The bot keeps asking for `Город поставки` instead of writing the client name
   into the КП city line.
+- 2026-05-19 flexible borders live smoke passed after `55e90f6`: the user
+  verified real Telegram requests for both L and T border paths. L request
+  `93` completed with `тип_бордюра=l_bordure`, Excel, Google Sheets row `144`,
+  YouGile card `60702dd4-4c32-401f-9429-0cc80caa7dc3`, and КП delivery.
+  T request `94` completed with `тип_бордюра=t_bordure`, Excel, Google Sheets
+  row `147`, YouGile card `ea748ef2-324b-4aa0-95e6-274650aa6864`, and КП
+  delivery.
