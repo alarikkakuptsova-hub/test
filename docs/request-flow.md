@@ -230,3 +230,8 @@ flowchart TD
   orchestrator/acceptance evidence; those details remain internal. AC-box
   illustration images are limited to the initial missing-fields prompt and are
   not repeated on every clarification.
+- 2026-05-18 AC-box live input approved by user after hotfixes: the initial
+  missing-fields prompt shows the direct `Без удлинителя` button when
+  `тип_короба` was defaulted to `С удлинителем`, and an ordered reply like
+  `570, 650, 900` is accepted as ширина / высота / глубина for `Размеры
+  короба`.

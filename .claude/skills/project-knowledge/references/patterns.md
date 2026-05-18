@@ -359,6 +359,7 @@ both gitignored.
 - Common object parsing applies to every product: `жк`, `ЖК`, `жилой комплекс`, and `дом` introduce `object_name` regardless of case. Known delivery cities may be standalone clarification lines; currently `Артем`/`Артём` normalize to `Артём` along with existing city patterns.
 - Delivery-city recognition is owned by the intake field extraction surface. If a normal manager request repeatedly reaches a delivery-city clarification, treat that as an extraction gap to fix with deterministic patterns, fixtures, and the future `intake-field-extraction` skill. The orchestrator must not treat "always ask city" as acceptable steady-state behavior.
 - 2026-05-15: the five intake live-checks (dry-run, full flow, drawing flow, cancel during processing, retry after an acceptance gap) are now automated as the `intake_flow_rehearsal` pre-deploy gate. Manual Telegram/Sheets/YouGile smoke is kept only as a rare release check, not a per-commit step.
+- 2026-05-18: user approved the live AC-box input after `d096d20 Show AC box variant switch on initial prompt`. Confirmed scope: omitted `тип_короба` defaults to `С удлинителем`, the first missing-fields prompt shows a direct `Без удлинителя` button, and an ordered answer such as `570, 650, 900` is accepted as ширина / высота / глубина for `Размеры короба`.
 
 ### User Verification Methods
 
