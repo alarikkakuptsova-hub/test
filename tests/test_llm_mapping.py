@@ -276,6 +276,7 @@ def test_ac_boxes_confirmed_aliases_resolve_without_accepting_adjacent_terms():
 def test_bordure_product_aliases_resolve_to_flexible_borders():
     flexible = llm._pre_extract_from_text("Гибкий бордюр. Длина 2000, высота 120.")
     bent = llm._pre_extract_from_text("Профиль гнутый. Длина 1200, высота 90.")
+    paving = llm._pre_extract_from_text("Бордюр под брусчатку. Высота 90, рабочая длина профиля 1200.")
 
     assert flexible["product_type"] == llm.PRODUCT_FLEXIBLE_BORDERS
     assert flexible["params"]["длина"] == "2000"
@@ -283,6 +284,8 @@ def test_bordure_product_aliases_resolve_to_flexible_borders():
     assert bent["product_type"] == llm.PRODUCT_FLEXIBLE_BORDERS
     assert bent["params"]["длина"] == "1200"
     assert bent["params"]["высота"] == "90"
+    assert paving["product_type"] == llm.PRODUCT_FLEXIBLE_BORDERS
+    assert paving["params"]["тип_бордюра"] == "t_bordure"
 
 
 @pytest.mark.parametrize("trigger", ["Т-бордюр", "T-бордюр", "под брусчатку"])

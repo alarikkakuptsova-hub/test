@@ -158,6 +158,8 @@ Historical names:
 ## Гибкие бордюры
 
 Source: product onboarding interview 2026-05-18.
+Interview status: closed and accepted. Do not restart the interview for this
+product unless the user explicitly asks to reopen it.
 
 1. Canonical product name:
    - `Гибкие бордюры`

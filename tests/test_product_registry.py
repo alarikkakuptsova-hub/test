@@ -104,6 +104,10 @@ def test_flexible_borders_expose_confirmed_aliases_and_maf_column():
         "гибкий бордюр",
         "гнутый профиль",
         "профиль гнутый",
+        "l-бордюр",
+        "л-бордюр",
+        "бордюр под брусчатку",
+        "гибкий бордюр под брусчатку",
     } <= flexible_aliases
     assert registry.COLUMN_MAP[registry.PRODUCT_FLEXIBLE_BORDERS] == "0058a689-d7aa-4b3a-8363-9596490dfac6"
     assert not hasattr(registry, "PRODUCT_BENT_PROFILE")
