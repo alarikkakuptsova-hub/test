@@ -113,6 +113,25 @@ def option_value_from_callback(callback_data: str) -> str | None:
     return None
 
 
+def option_label_for_value(field_name: str, value: str) -> str | None:
+    option = option_for_field(field_name)
+    if option is None:
+        return None
+    for choice in option.choices:
+        if choice.value == value:
+            return choice.label.replace("Оставить ", "")
+    return None
+
+
+def option_label_from_callback(callback_data: str) -> str | None:
+    for rules in PRODUCT_RULES.values():
+        for option in rules.field_options:
+            for choice in option.choices:
+                if callback_data in (choice.callback_data, choice.edit_callback_data):
+                    return choice.label.replace("Оставить ", "")
+    return None
+
+
 def always_options_for_data(data: dict[str, Any]) -> list[FieldOptions]:
     if data.get("product_type") != registry.PRODUCT_FLEXIBLE_BORDERS:
         return []

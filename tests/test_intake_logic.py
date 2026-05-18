@@ -252,7 +252,7 @@ async def test_product_choice_reparses_pending_text_with_selected_product(monkey
 
     await intake.on_select_product(callback, state)
 
-    assert callback.answers == [('Принято', {})]
+    assert callback.answers == [('Выбрано: продукт — Короба кондиционеров', {})]
     assert calls == [
         (
             'Кол во корзины 240шт на один дом\n570*630*900',
@@ -914,6 +914,32 @@ async def test_ac_box_variant_button_fills_type_and_reaches_confirmation():
     assert data['params']['тип_короба'] == 'without_extension'
     assert state.state == IntakeForm.waiting_confirm
     assert message.photos[-1][1].startswith('Проверьте данные перед расчётом:')
+    assert callback.answers == [('Выбрано: Тип короба — Без удлинителя', {})]
+
+
+@pytest.mark.asyncio
+async def test_flexible_bordure_button_ack_names_selection_and_summary_is_russian():
+    state = DummyState()
+    message = DummyMessage()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_FLEXIBLE_BORDERS,
+        params={'длина': '2000', 'высота': '120', 'толщина_профиля': '1.2'},
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        quantity=10,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+    )
+    callback = DummyCallback('flex_bordure_variant_t', message=message)
+
+    await intake.on_flex_bordure_variant(callback, state)
+    data = await state.get_data()
+    summary = message.answers[-1][0]
+
+    assert data['params']['тип_бордюра'] == 't_bordure'
+    assert callback.answers == [('Выбрано: Тип бордюра — T-бордюр', {})]
+    assert '- Тип бордюра: T-бордюр' in summary
+    assert 't_bordure' not in summary
 
 
 @pytest.mark.asyncio
@@ -1496,6 +1522,30 @@ def test_render_order_summary_includes_common_fields_and_params():
     assert 'Телефон: не указан' in summary
     assert 'Город поставки: Хабаровск' in summary
     assert '- Длина: 2000' in summary
+
+
+def test_render_order_summary_uses_russian_labels_for_button_values():
+    summary = intake._render_order_summary(
+        {
+            'product_type': intake.llm.PRODUCT_FLEXIBLE_BORDERS,
+            'object_name': 'ЖК Тест',
+            'client_name': 'ООО Ромашка',
+            'client_phone': None,
+            'quantity': 10,
+            'delivery_date': '20.05.2026',
+            'delivery_city': 'Хабаровск',
+            'params': {'длина': '2000', 'высота': '120', 'тип_бордюра': 'l_bordure'},
+        }
+    )
+
+    assert '- Тип бордюра: L-бордюр' in summary
+    assert 'l_bordure' not in summary
+
+
+def test_intake_callbacks_do_not_ack_with_empty_text():
+    source = Path(intake.__file__).read_text(encoding='utf-8')
+
+    assert 'await callback.answer()' not in source
 
 
 @pytest.mark.asyncio

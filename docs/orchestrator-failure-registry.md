@@ -153,3 +153,21 @@ the orchestrator can prevent or catch it before the next live Telegram test.
 - Gate coverage:
   - `tests/test_intake_logic.py::test_ac_boxes_grouped_reply_accepts_sequential_dimension_line`
   - `tests/test_intake_logic.py::test_ac_boxes_sequential_numbers_fill_fresh_dimension_fields`
+
+### ORCH-2026-05-19-011: Internal option values leaked into manager UI
+
+- Symptom: flexible-border confirmation showed an internal value such as
+  `l_bordure` in `Тип бордюра`, and button clicks only answered `Принято`
+  or had no callback text, so the manager could not see which choice the bot
+  accepted.
+- Product rule: manager-facing Telegram text must use Russian labels for
+  option values. Every manager button click must receive a concrete callback
+  acknowledgement that names the accepted choice or action.
+- Prevention: order summaries and edit menus render button-backed values
+  through shared option-label formatting. Product option callbacks answer with
+  `Выбрано: <поле> — <значение>`, product selection names the selected product,
+  and intake no longer uses empty `callback.answer()` calls.
+- Gate coverage:
+  - `tests/test_intake_logic.py::test_render_order_summary_uses_russian_labels_for_button_values`
+  - `tests/test_intake_logic.py::test_flexible_bordure_button_ack_names_selection_and_summary_is_russian`
+  - `tests/test_intake_logic.py::test_intake_callbacks_do_not_ack_with_empty_text`

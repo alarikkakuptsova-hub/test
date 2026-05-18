@@ -631,6 +631,15 @@ def _editable_field_value(data: dict[str, Any], field_name: str) -> Any:
     value = params.get(field_name)
     if value in (None, "") and field_name in product_config.defaults:
         value = product_config.defaults[field_name]
+    return _display_field_value(field_name, value)
+
+
+def _display_field_value(field_name: str, value: Any) -> str:
+    if value in (None, ""):
+        return "не указано"
+    option_label = intake_rules.option_label_for_value(field_name, str(value))
+    if option_label:
+        return option_label
     if field_name == "тип_короба" and value:
         return intake_rules.variant_label(str(value))
     if field_name == "тип_бордюра" and value:
@@ -643,7 +652,18 @@ def _editable_field_value(data: dict[str, Any], field_name: str) -> Any:
         return f"{value} мм"
     if field_name in {"высота", "длина", "рабочая_длина_профиля", "длина_монтажной_части", "место_под_покрытие", "толщина_профиля"} and value:
         return f"{value} мм"
-    return value or "не указано"
+    return str(value)
+
+
+def _selection_ack(field_name: str, value: Any) -> str:
+    return f"Выбрано: {_field_label(field_name)} — {_display_field_value(field_name, value)}"
+
+
+def _callback_selection_ack(callback_data: str, field_name: str, value: Any) -> str:
+    label = intake_rules.option_label_from_callback(callback_data)
+    if label:
+        return f"Выбрано: {_field_label(field_name)} — {label}"
+    return _selection_ack(field_name, value)
 
 
 def _make_notify(message: Message | None):
@@ -721,14 +741,7 @@ def _render_order_summary(data: dict[str, Any]) -> str:
         lines.append("")
         lines.append("Параметры:")
         for key, value in params.items():
-            display_value = value
-            if key == "высота_общая" and value:
-                display_value = f"{value} мм"
-            elif key in {"высота", "длина", "рабочая_длина_профиля", "длина_монтажной_части", "место_под_покрытие", "толщина_профиля"} and value:
-                display_value = f"{value} мм"
-            elif key == "цвет" and value:
-                display_value = f"RAL {value}"
-            lines.append(f"- {_field_label(key)}: {display_value}")
+            lines.append(f"- {_field_label(key)}: {_display_field_value(key, value)}")
 
     return "\n".join(lines)
 
@@ -2201,7 +2214,7 @@ async def _wait_for_stable_intake_text(state: FSMContext) -> bool:
 
 @router.callback_query(IntakeForm.waiting_defaults_confirm, F.data == "defaults_keep")
 async def on_defaults_keep(callback: CallbackQuery, state: FSMContext) -> None:
-    await callback.answer("Принято")
+    await callback.answer("Выбрано: оставить значения по умолчанию")
     data = await state.get_data()
     params = dict(data.get("params", {}))
     product_config = _product_config_for_data(data)
@@ -2325,7 +2338,7 @@ async def on_select_product(callback: CallbackQuery, state: FSMContext) -> None:
     except KeyError:
         await callback.answer("Неизвестный продукт", show_alert=True)
         return
-    await callback.answer("Принято")
+    await callback.answer(f"Выбрано: продукт — {product.display_name}")
     await _continue_after_product_choice(callback.from_user.id, state, product, callback.message)
 
 
@@ -2379,7 +2392,7 @@ async def on_edit_ac_box_variant(callback: CallbackQuery, state: FSMContext) -> 
     if callback.message:
         confirmation = await _request_order_confirmation(state)
         await _send_intake_response(callback.message, confirmation)
-    await callback.answer("Принято")
+    await callback.answer(_callback_selection_ack(str(callback.data or ""), "тип_короба", variant))
 
 
 @router.callback_query(IntakeForm.waiting_edit_value, F.data.startswith("edit_ac_box_cassette_thickness_"))
@@ -2392,7 +2405,7 @@ async def on_edit_ac_box_cassette_thickness(callback: CallbackQuery, state: FSMC
     if callback.message:
         confirmation = await _request_order_confirmation(state)
         await _send_intake_response(callback.message, confirmation)
-    await callback.answer("Принято")
+    await callback.answer(_callback_selection_ack(str(callback.data or ""), "толщина_кассеты", value))
 
 
 @router.callback_query(IntakeForm.waiting_edit_value, F.data.startswith("edit_flex_bordure_variant_"))
@@ -2405,7 +2418,7 @@ async def on_edit_flex_bordure_variant(callback: CallbackQuery, state: FSMContex
     if callback.message:
         confirmation = await _request_order_confirmation(state)
         await _send_intake_response(callback.message, confirmation)
-    await callback.answer("Принято")
+    await callback.answer(_callback_selection_ack(str(callback.data or ""), "тип_бордюра", variant))
 
 
 @router.callback_query(IntakeForm.waiting_edit_value, F.data.startswith("edit_flex_bordure_thickness_"))
@@ -2418,7 +2431,7 @@ async def on_edit_flex_bordure_thickness(callback: CallbackQuery, state: FSMCont
     if callback.message:
         confirmation = await _request_order_confirmation(state)
         await _send_intake_response(callback.message, confirmation)
-    await callback.answer("Принято")
+    await callback.answer(_callback_selection_ack(str(callback.data or ""), "толщина_профиля", value))
 
 
 @router.callback_query(IntakeForm.waiting_confirm, F.data == "edit_back")
@@ -2436,7 +2449,7 @@ async def on_confirm_cancel(callback: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(IntakeForm.waiting_cancel_confirm)
     if callback.message:
         await callback.message.answer("Отменить текущую заявку?", reply_markup=_build_cancel_keyboard())
-    await callback.answer()
+    await callback.answer("Выбрано: отменить заявку")
 
 
 @router.callback_query(IntakeForm.waiting_params, F.data.startswith("ac_box_variant_"))
@@ -2449,7 +2462,7 @@ async def on_ac_box_variant(callback: CallbackQuery, state: FSMContext) -> None:
     if callback.message:
         confirmation = await _request_order_confirmation(state)
         await _send_intake_response(callback.message, confirmation)
-    await callback.answer("Принято")
+    await callback.answer(_callback_selection_ack(str(callback.data or ""), "тип_короба", variant))
 
 
 @router.callback_query(IntakeForm.waiting_params, F.data.startswith("ac_box_cassette_thickness_"))
@@ -2462,7 +2475,7 @@ async def on_ac_box_cassette_thickness(callback: CallbackQuery, state: FSMContex
     if callback.message:
         confirmation = await _request_order_confirmation(state)
         await _send_intake_response(callback.message, confirmation)
-    await callback.answer("Принято")
+    await callback.answer(_callback_selection_ack(str(callback.data or ""), "толщина_кассеты", value))
 
 
 @router.callback_query(IntakeForm.waiting_confirm, F.data.startswith("flex_bordure_variant_"))
@@ -2476,7 +2489,7 @@ async def on_flex_bordure_variant(callback: CallbackQuery, state: FSMContext) ->
     if callback.message:
         confirmation = await _request_order_confirmation(state)
         await _send_intake_response(callback.message, confirmation)
-    await callback.answer("Принято")
+    await callback.answer(_callback_selection_ack(str(callback.data or ""), "тип_бордюра", variant))
 
 
 @router.callback_query(IntakeForm.waiting_confirm, F.data.startswith("flex_bordure_thickness_"))
@@ -2490,7 +2503,7 @@ async def on_flex_bordure_thickness(callback: CallbackQuery, state: FSMContext) 
     if callback.message:
         confirmation = await _request_order_confirmation(state)
         await _send_intake_response(callback.message, confirmation)
-    await callback.answer("Принято")
+    await callback.answer(_callback_selection_ack(str(callback.data or ""), "толщина_профиля", value))
 
 
 @router.callback_query(IntakeForm.waiting_drawing_decision, F.data == "drawing_yes")
@@ -2517,7 +2530,7 @@ async def on_drawing_no(callback: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(IntakeForm.waiting_defaults_confirm, F.data == "defaults_noop")
 async def on_defaults_noop(callback: CallbackQuery) -> None:
-    await callback.answer()
+    await callback.answer("Выбор уже на экране")
 
 
 @router.callback_query(IntakeForm.waiting_defaults_confirm, F.data == "defaults_change_height")
@@ -2526,7 +2539,7 @@ async def on_defaults_change_height(callback: CallbackQuery, state: FSMContext) 
     await state.set_state(IntakeForm.waiting_default_height)
     if callback.message:
         await callback.message.answer("Укажите высоту общую в мм. Меньше 1200 мм ставить нельзя.")
-    await callback.answer()
+    await callback.answer("Выбрано: изменить высоту")
 
 
 @router.callback_query(IntakeForm.waiting_defaults_confirm, F.data == "defaults_change_color")
@@ -2535,7 +2548,7 @@ async def on_defaults_change_color(callback: CallbackQuery, state: FSMContext) -
     await state.set_state(IntakeForm.waiting_default_color)
     if callback.message:
         await callback.message.answer("Укажите цвет, например 9005 или RAL 7024.")
-    await callback.answer()
+    await callback.answer("Выбрано: изменить цвет")
 
 
 @router.callback_query(IntakeForm.waiting_defaults_confirm, F.data == "defaults_change_both")
@@ -2544,7 +2557,7 @@ async def on_defaults_change_both(callback: CallbackQuery, state: FSMContext) ->
     await state.set_state(IntakeForm.waiting_default_height)
     if callback.message:
         await callback.message.answer("Укажите высоту общую в мм. Меньше 1200 мм ставить нельзя.")
-    await callback.answer()
+    await callback.answer("Выбрано: изменить высоту и цвет")
 
 
 @router.message(IntakeForm.waiting_default_height, F.text)
