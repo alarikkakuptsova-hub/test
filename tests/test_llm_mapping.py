@@ -261,6 +261,16 @@ def test_ac_boxes_with_extension_pre_extracts_facade_and_white_color():
     assert result["params"]["тип_короба"] == "with_extension"
 
 
+def test_ac_boxes_confirmed_aliases_resolve_without_accepting_adjacent_terms():
+    result = llm._pre_extract_from_text(
+        "Нужен фасадный короб для кондиционера. Ширина 900, высота 600, глубина 550."
+    )
+
+    assert result["product_type"] == llm.PRODUCT_AC_BOXES
+    assert llm._pre_extract_from_text("Нужна корзина для кондиционера")["product_type"] is None
+    assert llm._pre_extract_from_text("Нужен экран для кондиционера")["product_type"] is None
+
+
 def test_ac_boxes_pre_extracts_three_positions():
     text = (
         "Короба кондиционеров без удлинителя. Объект ЖК Трио. Клиент ООО Монтаж. "

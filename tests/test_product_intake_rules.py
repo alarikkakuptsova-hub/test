@@ -23,6 +23,27 @@ def test_ac_boxes_missing_rules_require_facade_for_extension():
     assert missing == ["толщина_фасада", "толщина_кассеты"]
 
 
+def test_ac_boxes_missing_rules_default_variant_to_extension():
+    missing = intake_rules.missing_for_confirmation(
+        {
+            "product_type": registry.PRODUCT_AC_BOXES,
+            "params": {
+                "ширина": "900",
+                "высота": "600",
+                "глубина": "550",
+                "цвет": "7024",
+            },
+            "object_name": "ЖК Тест",
+            "client_name": "ООО Ромашка",
+            "quantity": 2,
+            "delivery_date": "20.05.2026",
+            "delivery_city": "Хабаровск",
+        }
+    )
+
+    assert missing == ["толщина_фасада", "толщина_кассеты"]
+
+
 def test_ac_boxes_build_excel_params_creates_position_and_normalizes_color():
     params = intake_rules.build_excel_params(
         {
@@ -119,4 +140,5 @@ def test_ac_boxes_illustration_is_owned_by_product_rules(monkeypatch, tmp_path):
         ["delivery_city", "ширина"],
     ) == illustration
     assert intake_rules.illustration_for_missing(registry.PRODUCT_BALCONIES, ["ширина"]) is None
-    assert intake_rules.illustration_for_missing(registry.PRODUCT_AC_BOXES, ["delivery_city"]) is None
+    assert intake_rules.illustration_for_missing(registry.PRODUCT_AC_BOXES, ["delivery_city"]) == illustration
+    assert intake_rules.illustration_for_missing(registry.PRODUCT_AC_BOXES, []) is None

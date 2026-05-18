@@ -62,8 +62,14 @@ These rules apply to every product, not only `ac_boxes`.
    - color
    - box variant: with extension or without extension
 2. If the manager names the variant in the first message, accept it and do not show variant buttons.
-3. If the variant is missing, show an explanation and buttons:
-   - `С удлинителем` first/recommended: for buildings with ventilated facades
+3. If the variant is missing, set the default variant to `С удлинителем` and
+   tell the manager in the clarification/confirmation text. Do not ask the
+   manager to choose the variant just because it was omitted. Because the
+   default is the extension variant, still ask for facade thickness
+   (`утеплитель + вент зазор`) when it was not provided.
+3a. Variant buttons are used when the manager edits the variant, not as the
+   default path for an omitted variant:
+   - `С удлинителем`: for buildings with ventilated facades
    - `Без удлинителя`: for mounting on a wall without insulation
 4. If all fields are present in the first message, parse them and do not ask extra questions.
 5. Missing fields are always requested before calculation.

@@ -63,6 +63,10 @@ PARAM_QUESTION: dict[str, str] = {
 
 BALCONY_DEFAULT_HEIGHT = "1250"
 BALCONY_DEFAULT_COLOR = "9005"
+AC_BOX_DEFAULT_VARIANT_NOTICE = (
+    "Тип короба не указан — поставил по умолчанию: <b>С удлинителем</b>. "
+    "Если нужен вариант без удлинителя, нажмите «Изменить заявку»."
+)
 
 
 def _question_for(param_name: str) -> str:
@@ -669,6 +673,9 @@ async def _request_order_confirmation(state: FSMContext) -> dict[str, Any]:
                 params[normalize_length_param] = str(length_mm)
                 await state.update_data(params=params)
                 data = await state.get_data()
+    defaulted_variant = await _ensure_ac_box_default_variant(state, data)
+    if defaulted_variant:
+        data = await state.get_data()
     if intake_rules.confirmation_blocker(data) == intake_rules.TOO_MANY_AC_BOX_POSITIONS:
         await state.update_data(state_updated_at=time.time())
         await state.set_state(IntakeForm.waiting_params)
@@ -677,9 +684,44 @@ async def _request_order_confirmation(state: FSMContext) -> dict[str, Any]:
     if missing:
         await state.update_data(missing=missing, state_updated_at=time.time())
         await state.set_state(IntakeForm.waiting_params)
-        return {"status": "need_params", "missing": missing, "notice": data.get("routing_notice")}
+        notice = data.get("routing_notice")
+        if defaulted_variant:
+            notice = "\n\n".join(part for part in (notice, AC_BOX_DEFAULT_VARIANT_NOTICE) if part)
+        result: dict[str, Any] = {"status": "need_params", "missing": missing, "notice": notice}
+        illustration = intake_rules.illustration_for_missing(data.get("product_type"), missing)
+        if illustration is not None:
+            result["illustration_path"] = str(illustration)
+        return result
     await state.set_state(IntakeForm.waiting_confirm)
-    return {"status": "confirm_order", "summary": _render_order_summary(data)}
+    result = {"status": "confirm_order", "summary": _render_order_summary(data)}
+    if defaulted_variant:
+        result["notice"] = AC_BOX_DEFAULT_VARIANT_NOTICE
+    illustration = _confirmation_illustration_for(data)
+    if illustration is not None:
+        result["illustration_path"] = str(illustration)
+    return result
+
+
+async def _ensure_ac_box_default_variant(state: FSMContext, data: dict[str, Any]) -> bool:
+    if data.get("product_type") != registry.PRODUCT_AC_BOXES:
+        return False
+    params = dict(data.get("params") or {})
+    if params.get("тип_короба") or params.get("тип"):
+        return False
+    params["тип_короба"] = "with_extension"
+    await state.update_data(
+        params=params,
+        ac_box_variant_defaulted=True,
+        state_updated_at=time.time(),
+    )
+    return True
+
+
+def _confirmation_illustration_for(data: dict[str, Any]) -> Path | None:
+    if data.get("product_type") != registry.PRODUCT_AC_BOXES:
+        return None
+    illustration = intake_rules.AC_BOX_ILLUSTRATION
+    return illustration if illustration.exists() else None
 
 
 def _product_config_for_data(data: dict[str, Any]) -> registry.ProductConfig:
@@ -762,6 +804,15 @@ async def _store_extracted_intake_result(
     drawing_path: str | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
+    extracted = dict(extracted)
+    extracted["params"] = dict(extracted.get("params") or {})
+    defaulted_variant = False
+    if extracted.get("product_type") == registry.PRODUCT_AC_BOXES and not (
+        extracted["params"].get("тип_короба") or extracted["params"].get("тип")
+    ):
+        extracted["params"]["тип_короба"] = "with_extension"
+        defaulted_variant = True
+
     missing = list(extracted["missing"])
     for required_field in ("object_name", "quantity", "client_name", "delivery_date", "delivery_city"):
         if not extracted.get(required_field):
@@ -804,12 +855,15 @@ async def _store_extracted_intake_result(
         defaults_confirmed=False,
         dry_run=dry_run,
         llm_critical_fields=llm_critical_fields,
+        ac_box_variant_defaulted=defaulted_variant,
         state_updated_at=time.time(),
     )
 
     if missing:
         await state.set_state(IntakeForm.waiting_params)
         result: dict[str, Any] = {"status": "need_params", "missing": missing}
+        if defaulted_variant:
+            result["notice"] = AC_BOX_DEFAULT_VARIANT_NOTICE
         illustration = intake_rules.illustration_for_missing(extracted.get("product_type"), missing)
         if illustration is not None:
             result["illustration_path"] = str(illustration)
@@ -1397,6 +1451,12 @@ async def resume_draft(
     if draft is None or int(draft["user_id"]) != int(user_id) or draft.get("status") != "draft":
         return {"status": "no_draft"}
 
+    await _restore_state_from_draft(state, draft)
+    await state.set_state(IntakeForm.waiting_confirm)
+    return await continue_after_params(user_id, state, notify=notify)
+
+
+async def _restore_state_from_draft(state: FSMContext, draft: dict[str, Any]) -> None:
     order_meta = dict(draft.get("order_meta") or {})
     params = dict(draft.get("params") or {})
     await state.update_data(
@@ -1416,8 +1476,6 @@ async def resume_draft(
         dry_run=False,
         state_updated_at=time.time(),
     )
-    await state.set_state(IntakeForm.waiting_confirm)
-    return await continue_after_params(user_id, state, notify=notify)
 
 
 async def _maybe_continue_after_collection(user_id: int, state: FSMContext, notify=None) -> dict[str, Any]:
@@ -1792,7 +1850,7 @@ async def _send_intake_response(message: Message, result: dict[str, Any]) -> Non
                 text = f"{result['notice']}\n\n{text}"
             option = intake_rules.option_for_missing(missing)
             reply_markup = _build_field_option_keyboard(option, edit=False) if option else None
-            parse_mode = None
+            parse_mode = "HTML" if result.get("notice") else None
             if option and option.missing_notice:
                 text = f"{option.missing_notice}\n\n{text}"
                 parse_mode = "HTML"
@@ -1811,7 +1869,23 @@ async def _send_intake_response(message: Message, result: dict[str, Any]) -> Non
     elif status == "confirm_defaults":
         await message.answer(result["summary"], reply_markup=_build_defaults_keyboard())
     elif status == "confirm_order":
-        await message.answer(result["summary"], reply_markup=_build_confirm_keyboard())
+        summary = result["summary"]
+        if result.get("notice"):
+            summary = f"{result['notice']}\n\n{summary}"
+        illustration = result.get("illustration_path")
+        if illustration and Path(illustration).exists():
+            await message.answer_photo(
+                FSInputFile(illustration),
+                caption=summary,
+                reply_markup=_build_confirm_keyboard(),
+                parse_mode="HTML" if result.get("notice") else None,
+            )
+        else:
+            await message.answer(
+                summary,
+                reply_markup=_build_confirm_keyboard(),
+                parse_mode="HTML" if result.get("notice") else None,
+            )
     elif status == "ask_drawing":
         await message.answer("Есть чертёж для этой заявки?", reply_markup=_build_drawing_decision_keyboard())
     elif status == "too_many_ac_box_positions":
@@ -2544,8 +2618,11 @@ async def on_edit_value_voice(message: Message, bot: Bot, state: FSMContext) -> 
 async def on_retry(callback: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
     if not data.get("request_id") or not data.get("product_type"):
-        await callback.answer("Нет активной заявки для повтора.", show_alert=True)
-        return
+        draft = await db.get_latest_request_draft(callback.from_user.id)
+        if draft is None:
+            await callback.answer("Нет активной заявки для повтора.", show_alert=True)
+            return
+        await _restore_state_from_draft(state, draft)
 
     if callback.message:
         result = await continue_after_params(callback.from_user.id, state)

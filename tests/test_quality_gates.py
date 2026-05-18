@@ -12,6 +12,27 @@ from scripts import orchestrator_gate
 from scripts import pre_deploy_qa
 
 
+def test_orchestrator_failure_registry_tracks_live_regressions() -> None:
+    registry_text = open("docs/orchestrator-failure-registry.md", encoding="utf-8").read()
+
+    required_markers = (
+        "ORCH-2026-05-18-002",
+        "test_ac_boxes_confirmation_sends_size_illustration",
+        "ORCH-2026-05-18-003",
+        "test_retry_button_restores_latest_draft_after_restart",
+        "ORCH-2026-05-18-004",
+        "GOOGLE_SERVICE_ACCOUNT_JSON=credentials/google-service-account.json",
+        "ORCH-2026-05-18-005",
+        "BOT_TOKEN",
+        "ORCH-2026-05-18-006",
+        "test_ac_boxes_missing_defaults_variant_to_extension_and_notifies_manager",
+        "test_ac_boxes_default_variant_notice_is_sent_with_html",
+        "Do not invite or run a live Telegram test until `python scripts/orchestrator_gate.py`",
+    )
+    for marker in required_markers:
+        assert marker in registry_text
+
+
 def test_pre_deploy_qa_runs_orchestrator_rehearsal_and_llm_quality_before_full_suite(monkeypatch):
     commands: list[list[str]] = []
 
@@ -142,6 +163,13 @@ def test_orchestrator_gate_runs_product_readiness_and_targeted_regressions(monke
     assert "tests/test_llm_mapping.py::test_extract_params_accepts_live_sergiev_posad_reply" in commands[1]
     assert "tests/test_intake_logic.py::test_completed_caption_stays_business_focused" in commands[1]
     assert "tests/test_intake_logic.py::test_ac_box_illustration_is_sent_only_on_initial_missing_prompt" in commands[1]
+    assert "tests/test_intake_logic.py::test_ac_boxes_confirmation_sends_size_illustration" in commands[1]
+    assert (
+        "tests/test_intake_logic.py::"
+        "test_ac_boxes_missing_defaults_variant_to_extension_and_notifies_manager"
+    ) in commands[1]
+    assert "tests/test_intake_logic.py::test_ac_boxes_default_variant_notice_is_sent_with_html" in commands[1]
+    assert "tests/test_intake_logic.py::test_retry_button_restores_latest_draft_after_restart" in commands[1]
     assert (
         "tests/test_intake_logic.py::"
         "test_cancelall_then_new_ready_intake_does_not_offer_cancelled_draft"

@@ -73,6 +73,29 @@ def test_ac_boxes_exposes_both_calculator_variants():
     assert registry.CALCULATOR_FILES[registry.PRODUCT_AC_BOXES] == variants["с_удлинителем"]
 
 
+def test_ac_boxes_exposes_confirmed_aliases_without_risky_adjacent_terms():
+    aliases = set(registry.PRODUCT_ALIASES[registry.PRODUCT_AC_BOXES])
+
+    assert {
+        "короб для кондиционера",
+        "короба для кондиционеров",
+        "короб кондиционера",
+        "короб под кондиционер",
+        "короб для наружного блока кондиционера",
+        "короб для внешнего блока кондиционера",
+        "декоративный короб для кондиционера",
+        "защитный короб для кондиционера",
+        "защитно-декоративный короб для кондиционера",
+        "фасадный короб для кондиционера",
+    } <= aliases
+    assert aliases.isdisjoint({
+        "корзина для кондиционера",
+        "экран для кондиционера",
+        "решетка для кондиционера",
+        "панель для кондиционера",
+    })
+
+
 def test_balconies_expose_length_based_calculator_variants():
     variants = registry.CALCULATOR_VARIANTS[registry.PRODUCT_BALCONIES]
 

@@ -95,7 +95,7 @@ def option_value_from_callback(callback_data: str) -> str | None:
 def illustration_for_missing(product_type: str | None, missing: list[str]) -> Path | None:
     if product_type != registry.PRODUCT_AC_BOXES:
         return None
-    if not AC_BOX_DIMENSION_FIELDS.intersection(missing):
+    if not missing:
         return None
     if not AC_BOX_ILLUSTRATION.exists():
         return None
@@ -252,7 +252,7 @@ def _missing_for_ac_boxes(data: dict[str, Any]) -> list[str]:
         missing.append("размеры_короба")
     variant_raw = params.get("тип_короба") or params.get("тип")
     if not variant_raw:
-        missing.append("тип_короба")
+        missing.append("толщина_фасада")
     elif ac_boxes.normalize_variant(variant_raw) == "with_extension" and not params.get("толщина_фасада"):
         missing.append("толщина_фасада")
     if not params.get("толщина_кассеты"):

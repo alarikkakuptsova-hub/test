@@ -186,13 +186,22 @@ flowchart TD
 - `scripts/orchestrator_gate.py` is the executable orchestrator layer in the
   QA path. It runs product readiness for every registered product and targeted
   regressions for delivery-city recognition, cancelled draft resume prompts,
-  manager-facing success captions, and repeated product illustrations before
-  the full pre-deploy test suite.
+  retry after restart, manager-facing success captions, and AC-box product
+  illustrations before the full pre-deploy test suite.
 - `scripts/auto_orchestrator.py` is the lightweight auto-run wrapper for local
   hooks or phase-close checks. It inspects changed files and runs
   `scripts/orchestrator_gate.py` only when orchestrator, product, extraction, or
   product QA surfaces changed; unrelated docs/notes are skipped unless
   `--force` is passed.
+- Live and near-live failures are recorded in
+  `docs/orchestrator-failure-registry.md`. New failures must be added there
+  with their prevention mechanism before they are considered closed.
+- Live Telegram verification must not be offered or run until
+  `python scripts/orchestrator_gate.py` is green. Use
+  `python scripts/pre_deploy_qa.py` for deploy/phase readiness.
+- AC-box default rule: omitted `тип_короба` means `С удлинителем`; the bot tells
+  the manager that this default was applied and asks for facade thickness if it
+  is still missing.
 
 ## Real flow verification
 

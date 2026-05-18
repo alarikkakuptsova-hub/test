@@ -18,6 +18,17 @@ side effects, or any change that would deviate from `docs/improvement-roadmap.md
 If a gate is reached, state the exact decision needed and wait. Otherwise keep
 moving without requiring the user to prompt "what next?".
 
+### Explicit user questions
+When the workflow reaches a user decision point, ask a clear direct question
+instead of only describing state. The question must name the proposed action and
+the consequence, for example: "Commit this green slice now?" after a successful
+gate run with uncommitted changes.
+
+After a meaningful implementation slice has green `orchestrator_gate` or
+`pre_deploy_qa`, the orchestrator must explicitly ask whether to commit the
+stable snapshot, unless the user already asked to commit or forbade commits.
+Do not leave the user to infer that a commit is needed from `git status`.
+
 ### Skill memory rule
 Reusable knowledge moves through this path:
 
@@ -145,6 +156,10 @@ updates only that field, re-runs confirmation validation, and returns to the
 order summary. Product-specific enum fields may use focused buttons, for example
 `ac_boxes` uses `С удлинителем` / `Без удлинителя` when editing
 `тип_короба`.
+If an AC-box request omits `тип_короба`, the bot must default it to
+`С удлинителем`, tell the manager that the default was applied, and then ask
+for `толщина_фасада` when missing. Do not ask the manager to choose the variant
+just because it was omitted.
 
 ### YouGile column routing
 Product type → column UUID mapping is static product config in `bot/products/registry.py`, not discovered at runtime.
@@ -286,6 +301,14 @@ request status before starting the next step and before marking the request
   helpers, and scenario helpers — live in `tests/_intake_harness/` and are
   reused by both the rehearsal and the pytest suite.
 - `pre_deploy_qa` first checks key documentation freshness (`docs/request-flow.md`, `work/completed/phase-1-mop/decisions.md`, and this `patterns.md`), then runs `scripts/skill_contract_qa.py`, `scripts/orchestrator_gate.py`, `scripts/intake_flow_rehearsal.py`, `scripts/llm_quality.py`, then the full test suite. `tests/test_quality_gates.py` protects this gate order and fail-fast behavior.
+- Live and near-live failures are tracked in
+  `docs/orchestrator-failure-registry.md`. A failure is not closed by a manual
+  fix alone: it must be added to that registry and either covered by
+  `scripts/orchestrator_gate.py`, covered by `scripts/pre_deploy_qa.py`, or
+  explicitly marked as a manual blocker with a follow-up automation target.
+- Do not offer or run a live Telegram verification until
+  `python scripts/orchestrator_gate.py` is green. For phase/deploy readiness,
+  use `python scripts/pre_deploy_qa.py` before live verification.
 - **No test DB:** contacts.db replaced with in-memory SQLite in tests (`sqlite:///:memory:`)
 - **No real Excel in tests:** xlwings calls mocked; test only the parameter-mapping logic
 - **No real Sheets/YouGile in tests:** HTTP calls mocked with `aioresponses`
