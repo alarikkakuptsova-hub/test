@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     OLLAMA_MODEL: str = "qwen2.5:7b"
     OLLAMA_TIMEOUT_SECONDS: int = 300
+    JUNIOR_PROVIDER: str = "off"
+    JUNIOR_MODE: str = "dry-run"
+    OLLAMA_JUNIOR_MODEL: str = "qwen2.5:7b"
     WHISPER_MODEL: str = "small"
     WHISPER_LANGUAGE: str = "ru"
     WHISPER_BEAM_SIZE: int = 5

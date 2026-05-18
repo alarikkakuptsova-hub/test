@@ -290,6 +290,20 @@ request status before starting the next step and before marking the request
 - **No real Excel in tests:** xlwings calls mocked; test only the parameter-mapping logic
 - **No real Sheets/YouGile in tests:** HTTP calls mocked with `aioresponses`
 
+### Junior delegation
+
+`scripts/delegate_junior.py` delegates small, allow-listed tasks to a junior
+LLM worker. Use `JUNIOR_PROVIDER=ollama` and `JUNIOR_MODE=suggest` for private
+project code: the local Ollama model returns a saved patch, but the senior
+agent must review scope, diff, and tests before applying anything. The current
+notebook-friendly default is `OLLAMA_JUNIOR_MODEL=qwen2.5:7b`, which is slow and
+only suitable for tiny docs, checklist, and one-file helper/test drafts.
+
+Junior delegation is local-only in committed project code. Do not add cloud LLM
+providers to this path without explicitly revisiting the closed-loop project
+rule. Junior artifacts live under `work/junior-runs/` and `work/junior-notes/`,
+both gitignored.
+
 ### Agent Verification Methods
 
 **Telegram Bot**
