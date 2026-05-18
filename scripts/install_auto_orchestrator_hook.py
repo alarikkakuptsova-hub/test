@@ -14,6 +14,7 @@ HOOK_BODY = f"""#!/bin/sh
 set -e
 
 python scripts/auto_orchestrator.py --list
+python scripts/auto_junior.py --base staged --list || true
 """
 
 

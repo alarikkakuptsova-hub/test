@@ -101,6 +101,9 @@ def test_task_packet_includes_context_file(tmp_path: Path) -> None:
     )
 
     assert "Add a test." in packet.prompt
+    assert "You are Sagan, the junior coding worker" in packet.prompt
+    assert "Your output is advisory until the senior developer reviews it." in packet.prompt
+    assert "Do not propose implementation drafts for product/orchestrator core files" in packet.prompt
     assert "pytest tests" in packet.prompt
     assert "VALUE = 1" in packet.prompt
     assert context.as_posix() in packet.context_files

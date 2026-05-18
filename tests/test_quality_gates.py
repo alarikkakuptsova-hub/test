@@ -269,6 +269,7 @@ def test_install_auto_orchestrator_hook_writes_executable_hook(tmp_path):
     hook = hook_path.read_text(encoding="utf-8")
     assert install_auto_orchestrator_hook.HOOK_MARKER in hook
     assert "python scripts/auto_orchestrator.py --list" in hook
+    assert "python scripts/auto_junior.py --base staged --list || true" in hook
     if os.name != "nt":
         assert hook_path.stat().st_mode & stat.S_IXUSR
 

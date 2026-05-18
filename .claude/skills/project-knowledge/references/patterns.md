@@ -332,6 +332,16 @@ providers to this path without explicitly revisiting the closed-loop project
 rule. Junior artifacts live under `work/junior-runs/` and `work/junior-notes/`,
 both gitignored.
 
+`scripts/auto_junior.py` is the Phase 1 dispatcher for Sagan. Its assignment
+registry lives at `scripts/junior/assignments.json` and may define only
+review-note work: every `allow` entry must stay under `work/junior-notes/**`,
+and assignments must not define a mode. `auto_junior --list` only detects
+matching scopes and prints the explicit `--run` command; the pre-commit hook
+uses this detect-only path as an advisory, non-blocking check. Junior registry,
+PATH, or local tooling errors must not block commits. `auto_junior --run` always delegates with
+`delegate_junior.py --mode suggest`, so Sagan produces a saved diff in
+`work/junior-runs/<timestamp>/` for senior review rather than applying code.
+
 ### Agent Verification Methods
 
 **Telegram Bot**

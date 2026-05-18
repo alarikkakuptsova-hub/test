@@ -1,0 +1,52 @@
+[
+  {
+    "id": "product-orchestrator-review",
+    "trigger_paths": [
+      ".claude/agents/add-product/**",
+      ".claude/skills/product-add-orchestrator/**",
+      "bot/products/**",
+      "scripts/add_product_scaffold.py",
+      "scripts/product_orchestrator.py",
+      "tests/test_add_product_scaffold.py",
+      "tests/test_product_orchestrator.py"
+    ],
+    "task": "Review the product onboarding/orchestrator changes as Sagan, the junior reviewer. Create a concise senior-facing note with risks, edge cases, review questions, and verification commands. Do not propose implementation patches.",
+    "allow": [
+      "work/junior-notes/product-orchestrator-review.md"
+    ],
+    "context": [
+      "bot/products/orchestrator.py",
+      "scripts/product_orchestrator.py",
+      "tests/test_product_orchestrator.py",
+      ".claude/skills/product-add-orchestrator/SKILL.md"
+    ],
+    "tests": [
+      "python -m pytest tests/test_product_orchestrator.py tests/test_add_product_scaffold.py -q"
+    ]
+  },
+  {
+    "id": "intake-extraction-review",
+    "trigger_paths": [
+      ".claude/skills/intake-field-extraction/**",
+      "bot/handlers/intake.py",
+      "bot/products/intake_rules.py",
+      "bot/services/llm.py",
+      "tests/test_intake_logic.py",
+      "tests/test_llm_mapping.py"
+    ],
+    "task": "Review the intake/extraction changes as Sagan, the junior reviewer. Create a concise senior-facing note with possible regressions, missing deterministic cases, manager-facing UX risks, and verification commands. Do not propose implementation patches.",
+    "allow": [
+      "work/junior-notes/intake-extraction-review.md"
+    ],
+    "context": [
+      "bot/services/llm.py",
+      "bot/handlers/intake.py",
+      "tests/test_llm_mapping.py",
+      "tests/test_intake_logic.py",
+      ".claude/skills/intake-field-extraction/SKILL.md"
+    ],
+    "tests": [
+      "python -m pytest tests/test_llm_mapping.py tests/test_intake_logic.py -q"
+    ]
+  }
+]
