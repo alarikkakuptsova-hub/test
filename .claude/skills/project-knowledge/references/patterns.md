@@ -29,6 +29,11 @@ After a meaningful implementation slice has green `orchestrator_gate` or
 stable snapshot, unless the user already asked to commit or forbade commits.
 Do not leave the user to infer that a commit is needed from `git status`.
 
+If a committed or uncommitted code change affects the running live Telegram bot,
+explicitly tell the user that the already-running polling process will not pick
+it up until the bot is restarted. When the user asks to apply the fix in live,
+include the restart as a required step instead of assuming the user knows it.
+
 ### Skill memory rule
 Reusable knowledge moves through this path:
 
