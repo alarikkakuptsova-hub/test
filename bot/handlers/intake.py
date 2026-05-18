@@ -890,6 +890,7 @@ async def _store_extracted_intake_result(
         result: dict[str, Any] = {"status": "need_params", "missing": missing}
         if defaulted_variant:
             result["notice"] = AC_BOX_DEFAULT_VARIANT_NOTICE
+            result["allow_without_extension_switch"] = True
         illustration = intake_rules.illustration_for_missing(extracted.get("product_type"), missing)
         if illustration is not None:
             result["illustration_path"] = str(illustration)

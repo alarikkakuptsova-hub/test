@@ -566,6 +566,37 @@ async def test_ac_boxes_missing_prompt_without_extension_button_accepts_variant(
 
 
 @pytest.mark.asyncio
+async def test_ac_boxes_initial_missing_prompt_shows_without_extension_button(monkeypatch, tmp_path):
+    illustration = tmp_path / 'ac-box.png'
+    _write_png(illustration, (80, 80, 80))
+    monkeypatch.setattr(intake.intake_rules, 'AC_BOX_ILLUSTRATION', illustration)
+    state = DummyState()
+    message = DummyMessage()
+
+    result = await intake._store_extracted_intake_result(
+        state,
+        request_id=1,
+        extracted={
+            'product_type': intake.llm.PRODUCT_AC_BOXES,
+            'params': {'ширина': '900', 'высота': '600', 'глубина': '550', 'цвет': 'графит'},
+            'missing': [],
+            'client_name': 'ООО Ромашка',
+            'client_phone': None,
+            'object_name': 'ЖК Тест',
+            'quantity': 2,
+            'delivery_date': None,
+            'delivery_city': 'Хабаровск',
+        },
+    )
+    await intake._send_intake_response(message, result)
+
+    assert result['allow_without_extension_switch'] is True
+    keyboard = message.photos[0][2]['reply_markup']
+    buttons = [button for row in keyboard.inline_keyboard for button in row]
+    assert any(button.text == 'Без удлинителя' for button in buttons)
+
+
+@pytest.mark.asyncio
 async def test_ac_boxes_ordered_dimensions_answer_fills_width_height_depth():
     state = DummyState()
     await state.update_data(

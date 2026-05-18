@@ -105,6 +105,7 @@ the orchestrator can prevent or catch it before the next live Telegram test.
   fields for that calculation.
 - Gate coverage:
   - `tests/test_intake_logic.py::test_ac_boxes_missing_prompt_without_extension_button_accepts_variant`
+  - `tests/test_intake_logic.py::test_ac_boxes_initial_missing_prompt_shows_without_extension_button`
   - `tests/test_intake_logic.py::test_ac_boxes_default_variant_notice_is_sent_with_html`
   - `scripts/orchestrator_gate.py` includes the targeted variant-switch regression.
 

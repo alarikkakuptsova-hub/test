@@ -29,6 +29,7 @@ def test_orchestrator_failure_registry_tracks_live_regressions() -> None:
         "test_ac_boxes_default_variant_notice_is_sent_with_html",
         "ORCH-2026-05-18-007",
         "test_ac_boxes_missing_prompt_without_extension_button_accepts_variant",
+        "test_ac_boxes_initial_missing_prompt_shows_without_extension_button",
         "ORCH-2026-05-18-008",
         "test_ac_boxes_ordered_dimensions_answer_fills_width_height_depth",
         "Do not invite or run a live Telegram test until `python scripts/orchestrator_gate.py`",
@@ -176,6 +177,10 @@ def test_orchestrator_gate_runs_product_readiness_and_targeted_regressions(monke
     assert (
         "tests/test_intake_logic.py::"
         "test_ac_boxes_missing_prompt_without_extension_button_accepts_variant"
+    ) in commands[1]
+    assert (
+        "tests/test_intake_logic.py::"
+        "test_ac_boxes_initial_missing_prompt_shows_without_extension_button"
     ) in commands[1]
     assert (
         "tests/test_intake_logic.py::"
