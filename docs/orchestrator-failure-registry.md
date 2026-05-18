@@ -135,3 +135,21 @@ the orchestrator can prevent or catch it before the next live Telegram test.
   - `tests/test_intake_logic.py::test_answer_missing_param_does_not_treat_company_as_city`
   - `tests/test_intake_logic.py::test_answer_missing_delivery_city_rejects_company_like_reply`
   - `scripts/orchestrator_gate.py` includes the grouped-reply regression.
+
+### ORCH-2026-05-19-010: Grouped AC-box reply dropped sequential dimensions
+
+- Symptom: in live Telegram AC-box intake, the manager replied with a grouped
+  clarification:
+  `Количество: 2`, `900 600 450`, `Цвет: графит`,
+  `Толщина фасада: 300`. The bot accepted the labelled fields but re-asked
+  for `Ширина`, `Высота`, and `Глубина`.
+- Cause: fresh AC-box dimension fallback only accepted a bare three-number
+  answer when the whole message was exactly the triplet. It did not inspect
+  separate lines inside a grouped clarification.
+- Prevention: when all three fresh dimension fields are missing, intake now
+  accepts either a whole-message bare triplet or a separate bare-triplet line
+  inside a grouped answer, while still ignoring unrelated labelled numbers
+  such as quantity and facade thickness.
+- Gate coverage:
+  - `tests/test_intake_logic.py::test_ac_boxes_grouped_reply_accepts_sequential_dimension_line`
+  - `tests/test_intake_logic.py::test_ac_boxes_sequential_numbers_fill_fresh_dimension_fields`
