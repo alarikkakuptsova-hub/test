@@ -375,6 +375,15 @@ _BARE_DIMENSION_TRIPLET_RE = re.compile(
 )
 
 
+def _extract_bare_dimension_triplet(answer: str) -> list[str] | None:
+    if _BARE_DIMENSION_TRIPLET_RE.match(answer):
+        return re.findall(r"\d+", answer)
+    for line in answer.splitlines():
+        if _BARE_DIMENSION_TRIPLET_RE.match(line):
+            return re.findall(r"\d+", line)
+    return None
+
+
 def _apply_ordered_ac_box_dimensions_answer(answer: str, missing: list[str], params: dict[str, Any]) -> bool:
     needs_order_confirm = "размеры_короба" in missing
     needs_dimension_fields = all(name in missing for name in ("ширина", "высота", "глубина"))
@@ -388,8 +397,9 @@ def _apply_ordered_ac_box_dimensions_answer(answer: str, missing: list[str], par
             return False
     else:
         # Fresh request: only a message that is exactly three plain numbers
-        # (e.g. "900, 600, 450" or three lines) is read as width/height/depth.
-        if not _BARE_DIMENSION_TRIPLET_RE.match(answer):
+        # (or a separate line with them) is read as width/height/depth.
+        values = _extract_bare_dimension_triplet(answer) or []
+        if not values:
             return False
     params["ширина"] = values[0]
     params["высота"] = values[1]

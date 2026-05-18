@@ -680,6 +680,35 @@ async def test_ac_boxes_sequential_numbers_fill_fresh_dimension_fields(answer):
 
 
 @pytest.mark.asyncio
+async def test_ac_boxes_grouped_reply_accepts_sequential_dimension_line():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={'тип_короба': 'with_extension'},
+        missing=['quantity', 'ширина', 'высота', 'глубина', 'цвет', 'толщина_фасада'],
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+    )
+
+    result = await intake.answer_missing_param(
+        state,
+        'Количество: 2\n900 600 450\nЦвет: графит\nТолщина фасада: 300',
+    )
+    data = await state.get_data()
+
+    assert result['status'] == 'ready'
+    assert result['missing'] == []
+    assert data['quantity'] == 2
+    assert data['params']['ширина'] == '900'
+    assert data['params']['высота'] == '600'
+    assert data['params']['глубина'] == '450'
+    assert data['params']['цвет'] == '7024'
+    assert data['params']['толщина_фасада'] == '300'
+
+
+@pytest.mark.asyncio
 async def test_ac_boxes_with_extension_requires_facade_thickness():
     state = DummyState()
     await state.update_data(
