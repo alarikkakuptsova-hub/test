@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import time
 
+from scripts import install_auto_orchestrator_hook
 from scripts import local_model_quality
 from scripts import auto_orchestrator
 from scripts import orchestrator_gate
@@ -205,6 +208,44 @@ def test_auto_orchestrator_returns_gate_failure(monkeypatch):
     result = auto_orchestrator.main(["--changed-file", "scripts/product_orchestrator.py"])
 
     assert result == 7
+
+
+def test_install_auto_orchestrator_hook_writes_executable_hook(tmp_path):
+    hook_path = tmp_path / "hooks" / "pre-commit"
+
+    install_auto_orchestrator_hook.install_hook(hook_path)
+
+    hook = hook_path.read_text(encoding="utf-8")
+    assert install_auto_orchestrator_hook.HOOK_MARKER in hook
+    assert "python scripts/auto_orchestrator.py --list" in hook
+    if os.name != "nt":
+        assert hook_path.stat().st_mode & stat.S_IXUSR
+
+
+def test_install_auto_orchestrator_hook_refuses_existing_custom_hook(tmp_path):
+    hook_path = tmp_path / "hooks" / "pre-commit"
+    hook_path.parent.mkdir()
+    hook_path.write_text("#!/bin/sh\necho custom\n", encoding="utf-8")
+    before = hook_path.read_text(encoding="utf-8")
+
+    try:
+        install_auto_orchestrator_hook.install_hook(hook_path)
+    except SystemExit as exc:
+        assert "Refusing to overwrite" in str(exc)
+    else:
+        raise AssertionError("expected SystemExit")
+
+    assert hook_path.read_text(encoding="utf-8") == before
+
+
+def test_install_auto_orchestrator_hook_force_overwrites_custom_hook(tmp_path):
+    hook_path = tmp_path / "hooks" / "pre-commit"
+    hook_path.parent.mkdir()
+    hook_path.write_text("#!/bin/sh\necho custom\n", encoding="utf-8")
+
+    install_auto_orchestrator_hook.install_hook(hook_path, force=True)
+
+    assert install_auto_orchestrator_hook.HOOK_MARKER in hook_path.read_text(encoding="utf-8")
 
 
 def test_pre_deploy_qa_stops_when_documentation_is_stale(monkeypatch, capsys):
