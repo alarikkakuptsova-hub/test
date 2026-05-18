@@ -188,6 +188,11 @@ flowchart TD
   regressions for delivery-city recognition, cancelled draft resume prompts,
   manager-facing success captions, and repeated product illustrations before
   the full pre-deploy test suite.
+- `scripts/auto_orchestrator.py` is the lightweight auto-run wrapper for local
+  hooks or phase-close checks. It inspects changed files and runs
+  `scripts/orchestrator_gate.py` only when orchestrator, product, extraction, or
+  product QA surfaces changed; unrelated docs/notes are skipped unless
+  `--force` is passed.
 
 ## Real flow verification
 

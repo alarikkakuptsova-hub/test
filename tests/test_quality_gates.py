@@ -4,6 +4,7 @@ import json
 import time
 
 from scripts import local_model_quality
+from scripts import auto_orchestrator
 from scripts import orchestrator_gate
 from scripts import pre_deploy_qa
 
@@ -162,6 +163,48 @@ def test_orchestrator_gate_best_effort_cleans_old_per_pid_basetemps(tmp_path, mo
     assert not old_dir.exists()
     assert fresh_dir.exists()
     assert fixed_dir.exists()
+
+
+def test_auto_orchestrator_skips_unrelated_changes(monkeypatch, capsys):
+    monkeypatch.setattr(
+        auto_orchestrator,
+        "run_orchestrator_gate",
+        lambda: (_ for _ in ()).throw(AssertionError("gate should not run")),
+    )
+
+    result = auto_orchestrator.main(["--changed-file", "docs/request-flow.md"])
+
+    assert result == 0
+    assert "skipped" in capsys.readouterr().out
+
+
+def test_auto_orchestrator_runs_for_product_orchestrator_changes(monkeypatch):
+    calls = []
+    monkeypatch.setattr(auto_orchestrator, "run_orchestrator_gate", lambda: calls.append("gate") or 0)
+
+    result = auto_orchestrator.main(["--changed-file", "bot/products/orchestrator.py"])
+
+    assert result == 0
+    assert calls == ["gate"]
+
+
+def test_auto_orchestrator_force_runs_without_watched_changes(monkeypatch):
+    calls = []
+    monkeypatch.setattr(auto_orchestrator, "collect_changed_files", lambda: ("docs/request-flow.md",))
+    monkeypatch.setattr(auto_orchestrator, "run_orchestrator_gate", lambda: calls.append("gate") or 0)
+
+    result = auto_orchestrator.main(["--force"])
+
+    assert result == 0
+    assert calls == ["gate"]
+
+
+def test_auto_orchestrator_returns_gate_failure(monkeypatch):
+    monkeypatch.setattr(auto_orchestrator, "run_orchestrator_gate", lambda: 7)
+
+    result = auto_orchestrator.main(["--changed-file", "scripts/product_orchestrator.py"])
+
+    assert result == 7
 
 
 def test_pre_deploy_qa_stops_when_documentation_is_stale(monkeypatch, capsys):

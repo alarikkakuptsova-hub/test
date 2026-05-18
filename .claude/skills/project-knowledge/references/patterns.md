@@ -262,6 +262,7 @@ request status before starting the next step and before marking the request
 - **Run:** `pytest tests/`
 - **Quality gate:** `python scripts/pre_deploy_qa.py`
 - **Orchestrator gate:** `python scripts/orchestrator_gate.py`
+- **Auto orchestrator wrapper:** `python scripts/auto_orchestrator.py`
 - **LLM/product gate:** `python scripts/llm_quality.py`
 - **Local model comparison:** `python scripts/local_model_quality.py <ollama-model>`
 - **LLM/product agent:** `.claude/agents/llm-quality/AGENT.md`
@@ -271,6 +272,10 @@ request status before starting the next step and before marking the request
   targeted pytest run uses a per-process basetemp
   (`tests_artifacts/orchestrator-gate-<pid>`) so a stale Windows directory
   handle cannot fail the gate before tests run.
+- `auto_orchestrator.py` is the lightweight changed-file wrapper around
+  `orchestrator_gate`. It runs the gate when orchestrator, product, extraction,
+  or product QA surfaces changed, skips unrelated docs/notes, and supports
+  `--force` for phase-close checks.
 - `intake_flow_rehearsal` runs `scripts/intake_flow_rehearsal.py`: a
   deterministic QA assistant that rehearses five intake scenarios (dry-run,
   full flow, drawing flow, cancel during processing, retry after an acceptance
