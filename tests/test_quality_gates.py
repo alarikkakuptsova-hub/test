@@ -27,6 +27,10 @@ def test_orchestrator_failure_registry_tracks_live_regressions() -> None:
         "ORCH-2026-05-18-006",
         "test_ac_boxes_missing_defaults_variant_to_extension_and_notifies_manager",
         "test_ac_boxes_default_variant_notice_is_sent_with_html",
+        "ORCH-2026-05-18-007",
+        "test_ac_boxes_missing_prompt_without_extension_button_accepts_variant",
+        "ORCH-2026-05-18-008",
+        "test_ac_boxes_ordered_dimensions_answer_fills_width_height_depth",
         "Do not invite or run a live Telegram test until `python scripts/orchestrator_gate.py`",
     )
     for marker in required_markers:
@@ -169,6 +173,14 @@ def test_orchestrator_gate_runs_product_readiness_and_targeted_regressions(monke
         "test_ac_boxes_missing_defaults_variant_to_extension_and_notifies_manager"
     ) in commands[1]
     assert "tests/test_intake_logic.py::test_ac_boxes_default_variant_notice_is_sent_with_html" in commands[1]
+    assert (
+        "tests/test_intake_logic.py::"
+        "test_ac_boxes_missing_prompt_without_extension_button_accepts_variant"
+    ) in commands[1]
+    assert (
+        "tests/test_intake_logic.py::"
+        "test_ac_boxes_ordered_dimensions_answer_fills_width_height_depth"
+    ) in commands[1]
     assert "tests/test_intake_logic.py::test_retry_button_restores_latest_draft_after_restart" in commands[1]
     assert (
         "tests/test_intake_logic.py::"

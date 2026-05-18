@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import re
 import tempfile
 import time
 import asyncio
@@ -65,7 +66,7 @@ BALCONY_DEFAULT_HEIGHT = "1250"
 BALCONY_DEFAULT_COLOR = "9005"
 AC_BOX_DEFAULT_VARIANT_NOTICE = (
     "Тип короба не указан — поставил по умолчанию: <b>С удлинителем</b>. "
-    "Если нужен вариант без удлинителя, нажмите «Изменить заявку»."
+    "Если нужен вариант без удлинителя, нажмите «Без удлинителя»."
 )
 
 
@@ -350,6 +351,21 @@ def _ac_box_dimensions_are_filled(params: dict[str, Any]) -> bool:
     return all(params.get(name) for name in ("ширина", "высота", "глубина"))
 
 
+def _apply_ordered_ac_box_dimensions_answer(answer: str, missing: list[str], params: dict[str, Any]) -> bool:
+    if "размеры_короба" not in missing:
+        return False
+    if _ac_box_dimensions_are_filled(params) and not params.get("_dimensions_order_unconfirmed"):
+        return False
+    values = re.findall(r"\d+", answer)
+    if len(values) < 3:
+        return False
+    params["ширина"] = values[0]
+    params["высота"] = values[1]
+    params["глубина"] = values[2]
+    params.pop("_dimensions_order_unconfirmed", None)
+    return True
+
+
 def _is_yes_answer(answer: str) -> bool:
     return answer.strip().casefold() in {"да", "ок", "окей", "верно", "подтверждаю", "правильно"}
 
@@ -426,13 +442,21 @@ def _build_confirm_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def _build_field_option_keyboard(option: intake_rules.FieldOptions | None, *, edit: bool) -> InlineKeyboardMarkup:
-    if option is None:
+def _build_field_option_keyboard(
+    option: intake_rules.FieldOptions | None,
+    *,
+    edit: bool,
+    include_without_extension_switch: bool = False,
+) -> InlineKeyboardMarkup:
+    if option is None and not include_without_extension_switch:
         return InlineKeyboardMarkup(inline_keyboard=[])
     rows = []
-    for choice in option.choices:
-        callback_data = choice.edit_callback_data if edit else choice.callback_data
-        rows.append([InlineKeyboardButton(text=choice.label, callback_data=callback_data)])
+    if option is not None:
+        for choice in option.choices:
+            callback_data = choice.edit_callback_data if edit else choice.callback_data
+            rows.append([InlineKeyboardButton(text=choice.label, callback_data=callback_data)])
+    if include_without_extension_switch:
+        rows.append([InlineKeyboardButton(text="Без удлинителя", callback_data="ac_box_variant_without_extension")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -688,6 +712,8 @@ async def _request_order_confirmation(state: FSMContext) -> dict[str, Any]:
         if defaulted_variant:
             notice = "\n\n".join(part for part in (notice, AC_BOX_DEFAULT_VARIANT_NOTICE) if part)
         result: dict[str, Any] = {"status": "need_params", "missing": missing, "notice": notice}
+        if defaulted_variant:
+            result["allow_without_extension_switch"] = True
         illustration = intake_rules.illustration_for_missing(data.get("product_type"), missing)
         if illustration is not None:
             result["illustration_path"] = str(illustration)
@@ -1517,6 +1543,9 @@ async def answer_missing_param(state: FSMContext, answer: str) -> dict[str, Any]
             params.pop("_dimensions_order_unconfirmed", None)
             progress_made = True
 
+        if _apply_ordered_ac_box_dimensions_answer(answer, missing, params):
+            progress_made = True
+
         if _apply_contextual_missing_hints(answer, missing, data, params):
             progress_made = True
 
@@ -1849,7 +1878,15 @@ async def _send_intake_response(message: Message, result: dict[str, Any]) -> Non
             if result.get("notice"):
                 text = f"{result['notice']}\n\n{text}"
             option = intake_rules.option_for_missing(missing)
-            reply_markup = _build_field_option_keyboard(option, edit=False) if option else None
+            reply_markup = (
+                _build_field_option_keyboard(
+                    option,
+                    edit=False,
+                    include_without_extension_switch=bool(result.get("allow_without_extension_switch")),
+                )
+                if option or result.get("allow_without_extension_switch")
+                else None
+            )
             parse_mode = "HTML" if result.get("notice") else None
             if option and option.missing_notice:
                 text = f"{option.missing_notice}\n\n{text}"
@@ -1988,7 +2025,15 @@ async def _handle_waiting_param_input(message: Message, state: FSMContext, text:
         if result.get("notice"):
             text = f"{result['notice']}\n\n{text}"
         option = intake_rules.option_for_missing(result["missing"])
-        reply_markup = _build_field_option_keyboard(option, edit=False) if option else None
+        reply_markup = (
+            _build_field_option_keyboard(
+                option,
+                edit=False,
+                include_without_extension_switch=bool(result.get("allow_without_extension_switch")),
+            )
+            if option or result.get("allow_without_extension_switch")
+            else None
+        )
         parse_mode = None
         if option and option.missing_notice:
             text = f"{option.missing_notice}\n\n{text}"
@@ -2186,6 +2231,7 @@ async def on_confirm_send(callback: CallbackQuery, state: FSMContext) -> None:
 
 
 @router.callback_query(IntakeForm.waiting_confirm, F.data == "confirm_edit")
+@router.callback_query(IntakeForm.waiting_params, F.data == "confirm_edit")
 async def on_confirm_edit(callback: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
     await state.update_data(state_updated_at=time.time())
@@ -2195,6 +2241,7 @@ async def on_confirm_edit(callback: CallbackQuery, state: FSMContext) -> None:
 
 
 @router.callback_query(IntakeForm.waiting_confirm, F.data.startswith("edit_field:"))
+@router.callback_query(IntakeForm.waiting_params, F.data.startswith("edit_field:"))
 async def on_edit_field(callback: CallbackQuery, state: FSMContext) -> None:
     field_name = str(callback.data or "").split(":", 1)[1]
     await state.update_data(edit_field=field_name, state_updated_at=time.time())

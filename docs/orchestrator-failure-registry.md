@@ -93,3 +93,29 @@ the orchestrator can prevent or catch it before the next live Telegram test.
   - `tests/test_intake_logic.py::test_ac_boxes_default_variant_notice_is_sent_with_html`
   - `tests/test_product_intake_rules.py::test_ac_boxes_missing_rules_default_variant_to_extension`
   - `scripts/orchestrator_gate.py` includes the targeted intake regressions.
+
+### ORCH-2026-05-18-007: AC-box default notice needed a direct variant switch
+
+- Symptom: in live Telegram, the AC-box missing-params prompt said
+  how to change the default `С удлинителем`, but the inline keyboard only
+  showed `Оставить 0,8 мм`.
+- Prevention: missing-params responses that apply the AC-box default variant
+  include a direct `Без удлинителя` button. Pressing it immediately sets
+  `тип_короба=without_extension` and removes `толщина_фасада` from the missing
+  fields for that calculation.
+- Gate coverage:
+  - `tests/test_intake_logic.py::test_ac_boxes_missing_prompt_without_extension_button_accepts_variant`
+  - `tests/test_intake_logic.py::test_ac_boxes_default_variant_notice_is_sent_with_html`
+  - `scripts/orchestrator_gate.py` includes the targeted variant-switch regression.
+
+### ORCH-2026-05-18-008: Ordered AC-box dimension answers were not accepted
+
+- Symptom: the missing-params prompt listed AC-box dimensions as
+  `Ширина`, `Высота`, `Глубина`, but a manager reply such as `570, 650, 900`
+  was not accepted as those three values in the displayed order.
+- Prevention: while `размеры_короба` is missing, a short numeric answer with
+  at least three values fills `ширина`, `высота`, and `глубина` in prompt order
+  and clears the dimension confirmation blocker.
+- Gate coverage:
+  - `tests/test_intake_logic.py::test_ac_boxes_ordered_dimensions_answer_fills_width_height_depth`
+  - `scripts/orchestrator_gate.py` includes the targeted ordered-dimensions regression.

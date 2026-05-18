@@ -20,6 +20,8 @@ TARGETED_REGRESSION_TESTS = (
     "tests/test_intake_logic.py::test_ac_boxes_confirmation_sends_size_illustration",
     "tests/test_intake_logic.py::test_ac_boxes_missing_defaults_variant_to_extension_and_notifies_manager",
     "tests/test_intake_logic.py::test_ac_boxes_default_variant_notice_is_sent_with_html",
+    "tests/test_intake_logic.py::test_ac_boxes_missing_prompt_without_extension_button_accepts_variant",
+    "tests/test_intake_logic.py::test_ac_boxes_ordered_dimensions_answer_fills_width_height_depth",
     "tests/test_intake_logic.py::test_retry_button_restores_latest_draft_after_restart",
     "tests/test_intake_logic.py::test_new_text_does_not_offer_resume_for_cancelled_draft",
     "tests/test_intake_logic.py::test_cancelall_then_new_ready_intake_does_not_offer_cancelled_draft",

@@ -499,6 +499,7 @@ async def test_ac_boxes_missing_defaults_variant_to_extension_and_notifies_manag
     assert result['status'] == 'need_params'
     assert result['missing'] == ['цвет', 'толщина_фасада', 'толщина_кассеты']
     assert result['notice'] == intake.AC_BOX_DEFAULT_VARIANT_NOTICE
+    assert result['allow_without_extension_switch'] is True
     assert data['params']['тип_короба'] == 'with_extension'
     assert data['ac_box_variant_defaulted'] is True
     assert state.state == IntakeForm.waiting_params
@@ -527,7 +528,66 @@ async def test_ac_boxes_default_variant_notice_is_sent_with_html(monkeypatch, tm
     assert len(message.photos) == 1
     assert intake.AC_BOX_DEFAULT_VARIANT_NOTICE in message.photos[0][1]
     assert message.photos[0][2]['parse_mode'] == 'HTML'
-    assert message.photos[0][2]['reply_markup'] is not None
+    keyboard = message.photos[0][2]['reply_markup']
+    assert keyboard is not None
+    buttons = [button for row in keyboard.inline_keyboard for button in row]
+    assert any(button.text == 'Оставить 0,8 мм' for button in buttons)
+    assert any(button.text == 'Без удлинителя' for button in buttons)
+
+
+@pytest.mark.asyncio
+async def test_ac_boxes_missing_prompt_without_extension_button_accepts_variant():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={
+            'ширина': '900',
+            'высота': '600',
+            'глубина': '550',
+            'цвет': 'графит',
+            'тип_короба': 'with_extension',
+        },
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        quantity=2,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+    )
+    await state.set_state(IntakeForm.waiting_params)
+    message = DummyMessage()
+
+    await intake.on_ac_box_variant(DummyCallback('ac_box_variant_without_extension', message=message), state)
+    data = await state.get_data()
+
+    assert data['params']['тип_короба'] == 'without_extension'
+    assert data['missing'] == ['толщина_кассеты']
+    response_text = (message.photos[-1][1] if message.photos else message.answers[-1][0])
+    assert 'Толщина фасада' not in response_text
+
+
+@pytest.mark.asyncio
+async def test_ac_boxes_ordered_dimensions_answer_fills_width_height_depth():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={'_dimensions_order_unconfirmed': True, 'тип_короба': 'with_extension'},
+        missing=['размеры_короба', 'толщина_фасада'],
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        quantity=2,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+    )
+
+    result = await intake.answer_missing_param(state, '570, 650, 900')
+    data = await state.get_data()
+
+    assert result['status'] == 'need_params'
+    assert result['missing'] == ['толщина_фасада']
+    assert data['params']['ширина'] == '570'
+    assert data['params']['высота'] == '650'
+    assert data['params']['глубина'] == '900'
+    assert '_dimensions_order_unconfirmed' not in data['params']
 
 
 @pytest.mark.asyncio
