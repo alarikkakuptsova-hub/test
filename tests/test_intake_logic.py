@@ -1301,6 +1301,43 @@ async def test_answer_missing_param_accepts_grouped_reply():
 
 
 @pytest.mark.asyncio
+async def test_answer_missing_param_does_not_treat_company_as_city():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        missing=['client_name', 'delivery_city'],
+        params={'длина': '3500'},
+        retry_counts={},
+    )
+
+    result = await intake.answer_missing_param(state, 'ООО Маринад')
+    data = await state.get_data()
+
+    assert result['status'] == 'need_params'
+    assert data['client_name'] == 'ООО Маринад'
+    assert data.get('delivery_city') is None
+    assert data['missing'] == ['delivery_city']
+
+
+@pytest.mark.asyncio
+async def test_answer_missing_delivery_city_rejects_company_like_reply():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_BALCONIES,
+        missing=['delivery_city'],
+        params={'длина': '3500'},
+        retry_counts={},
+    )
+
+    result = await intake.answer_missing_param(state, 'ООО Маринад')
+    data = await state.get_data()
+
+    assert result['status'] == 'need_params'
+    assert data.get('delivery_city') is None
+    assert data['missing'] == ['delivery_city']
+
+
+@pytest.mark.asyncio
 async def test_answer_missing_param_accepts_lowercase_object_and_standalone_city():
     state = DummyState()
     await state.update_data(

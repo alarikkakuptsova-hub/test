@@ -23,6 +23,7 @@ TARGETED_REGRESSION_TESTS = (
     "tests/test_intake_logic.py::test_ac_boxes_missing_prompt_without_extension_button_accepts_variant",
     "tests/test_intake_logic.py::test_ac_boxes_initial_missing_prompt_shows_without_extension_button",
     "tests/test_intake_logic.py::test_ac_boxes_ordered_dimensions_answer_fills_width_height_depth",
+    "tests/test_intake_logic.py::test_answer_missing_param_does_not_treat_company_as_city",
     "tests/test_intake_logic.py::test_retry_button_restores_latest_draft_after_restart",
     "tests/test_intake_logic.py::test_new_text_does_not_offer_resume_for_cancelled_draft",
     "tests/test_intake_logic.py::test_cancelall_then_new_ready_intake_does_not_offer_cancelled_draft",

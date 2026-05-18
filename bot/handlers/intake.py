@@ -374,11 +374,18 @@ def _looks_like_city_only_answer(answer: str, missing: list[str]) -> bool:
     if not answer or "delivery_city" not in missing:
         return False
     lowered = answer.casefold()
+    if _looks_like_company_answer(answer):
+        return False
     if any(marker in lowered for marker in ("клиент", "заказчик", "объект", "жк", "дата", "поставка")):
         return False
     if any(ch.isdigit() for ch in answer):
         return False
     return len(answer.split()) <= 3
+
+
+def _looks_like_company_answer(answer: str) -> bool:
+    lowered = answer.strip().casefold()
+    return bool(re.match(r"^(?:ооо|ип|ао|пао|зао|оао)\b", lowered))
 
 
 def _render_completed_caption(result: dict[str, Any]) -> str:
@@ -1605,7 +1612,11 @@ async def answer_missing_param(state: FSMContext, answer: str) -> dict[str, Any]
             return {"status": "invalid_date", "param_name": param_name}
         extra["delivery_date"] = delivery_date
     elif param_name == "delivery_city":
-        extra["delivery_city"] = llm._extract_delivery_city(answer) or answer
+        delivery_city = llm._extract_delivery_city(answer)
+        if not delivery_city and _looks_like_company_answer(answer):
+            missing.insert(0, param_name)
+        else:
+            extra["delivery_city"] = delivery_city or answer
     elif param_name == "размеры_короба":
         extracted_params = llm._extract_params_from_text(answer, data.get("product_type")) or {}
         if extracted_params:

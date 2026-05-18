@@ -120,3 +120,18 @@ the orchestrator can prevent or catch it before the next live Telegram test.
 - Gate coverage:
   - `tests/test_intake_logic.py::test_ac_boxes_ordered_dimensions_answer_fills_width_height_depth`
   - `scripts/orchestrator_gate.py` includes the targeted ordered-dimensions regression.
+
+### ORCH-2026-05-18-009: Company name was accepted as delivery city
+
+- Symptom: in a live balcony request, the КП line `Цена указана в г` showed
+  `ООО Маринад`. The saved draft for request `85` had both
+  `client_name=ООО Маринад` and `delivery_city=ООО Маринад`.
+- Cause: when several fields were missing, the short-answer city heuristic
+  treated a company-like answer as a city-only reply.
+- Prevention: company-like answers starting with `ООО`, `ИП`, `АО`, `ПАО`,
+  `ЗАО`, or `ОАО` are not accepted as delivery-city guesses. If city is still
+  missing, the bot keeps asking for `Город поставки`.
+- Gate coverage:
+  - `tests/test_intake_logic.py::test_answer_missing_param_does_not_treat_company_as_city`
+  - `tests/test_intake_logic.py::test_answer_missing_delivery_city_rejects_company_like_reply`
+  - `scripts/orchestrator_gate.py` includes the grouped-reply regression.
