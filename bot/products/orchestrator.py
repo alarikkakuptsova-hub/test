@@ -125,6 +125,8 @@ class CandidateProductReport:
     checks: tuple[OrchestrationCheck, ...]
     scaffold: str | None
     checklist: str | None
+    test_plan: str | None = None
+    next_commands: tuple[str, ...] = ()
 
     @property
     def ready(self) -> bool:
@@ -133,6 +135,10 @@ class CandidateProductReport:
     @property
     def acceptance_result(self) -> AcceptanceResult:
         return _acceptance_result(self.checks)
+
+    @property
+    def blockers(self) -> tuple[OrchestrationCheck, ...]:
+        return tuple(check for check in self.checks if not check.passed)
 
     def render(self) -> str:
         product_label = (
@@ -156,6 +162,16 @@ class CandidateProductReport:
             lines.extend(["", "Scaffold:", self.scaffold])
         if self.checklist is not None:
             lines.extend(["", self.checklist])
+        if self.test_plan is not None:
+            lines.extend(["", self.test_plan])
+        blockers = self.blockers
+        if blockers:
+            lines.extend(["", "Blockers:"])
+            for check in blockers:
+                lines.append(f"- {check.failure_result}: {check.name} - {check.detail}")
+        if self.next_commands:
+            lines.extend(["", "Next commands:"])
+            lines.extend(f"- {command}" for command in self.next_commands)
         return "\n".join(lines)
 
 
@@ -238,6 +254,10 @@ def orchestrate_product_spec(
             checks=(OrchestrationCheck("spec build", False, str(exc), "needs_rework"),),
             scaffold=None,
             checklist=None,
+            next_commands=(
+                "python scripts/add_product_scaffold.py --example",
+                f"python scripts/product_orchestrator.py --add-product {spec_path}",
+            ),
         )
 
     missing_examples = add_product_scaffold.missing_param_examples(product)
@@ -256,6 +276,12 @@ def orchestrate_product_spec(
         checks=tuple(checks),
         scaffold=add_product_scaffold.render_product_config(product),
         checklist=add_product_scaffold.render_checklist(product, missing_examples),
+        test_plan=add_product_scaffold.render_test_plan(product, missing_examples),
+        next_commands=(
+            "python scripts/llm_quality.py",
+            f"python scripts/product_orchestrator.py --spec {spec_path}",
+            "python scripts/pre_deploy_qa.py",
+        ),
     )
 
 

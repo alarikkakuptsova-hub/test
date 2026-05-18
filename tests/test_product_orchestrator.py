@@ -239,6 +239,137 @@ def test_cli_spec_mode_reports_candidate(tmp_path: Path, capsys) -> None:
     assert "Acceptance result: accepted" in output
 
 
+def test_add_product_cli_accepts_valid_spec(tmp_path: Path, capsys) -> None:
+    spec = _candidate_spec()
+    spec_path = tmp_path / "candidate.json"
+    spec_path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / spec["calculator_file"]).write_bytes(b"test workbook placeholder")
+
+    result = product_orchestrator.main([
+        "--add-product",
+        str(spec_path),
+        "--calculators-dir",
+        str(tmp_path),
+    ])
+    output = capsys.readouterr().out
+
+    assert result == 0
+    assert "Product candidate orchestration: new_test_product" in output
+    assert "Acceptance result: accepted" in output
+    assert "Scaffold:" in output
+    assert "Checklist:" in output
+    assert "Next commands:" in output
+
+
+def test_add_product_cli_returns_nonzero_for_invalid_spec(tmp_path: Path, capsys) -> None:
+    spec = _candidate_spec()
+    del spec["product_id"]
+    spec_path = tmp_path / "candidate.json"
+    spec_path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+
+    result = product_orchestrator.main([
+        "--add-product",
+        str(spec_path),
+        "--calculators-dir",
+        str(tmp_path),
+    ])
+    output = capsys.readouterr().out
+
+    assert result == 1
+    assert "Acceptance result: needs_rework" in output
+    assert "Blockers:" in output
+    assert "needs_rework: spec build" in output
+
+
+def test_candidate_report_renders_next_commands(tmp_path: Path) -> None:
+    spec = _candidate_spec()
+    spec_path = tmp_path / "candidate.json"
+    spec_path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / spec["calculator_file"]).write_bytes(b"test workbook placeholder")
+
+    report = orchestrate_product_spec(spec_path, calculators_dir=tmp_path)
+    rendered = report.render()
+
+    assert report.next_commands
+    assert "Next commands:" in rendered
+    assert "python scripts/pre_deploy_qa.py" in rendered
+    assert f"python scripts/product_orchestrator.py --spec {spec_path}" in rendered
+
+
+def test_candidate_report_includes_acceptance_result_and_selected_skills(tmp_path: Path) -> None:
+    spec = _candidate_spec()
+    spec_path = tmp_path / "candidate.json"
+    spec_path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / spec["calculator_file"]).write_bytes(b"test workbook placeholder")
+
+    report = orchestrate_product_spec(spec_path, calculators_dir=tmp_path)
+    rendered = report.render()
+
+    assert "Acceptance result: accepted" in rendered
+    assert (
+        "Selected skills: project-knowledge, product-add-orchestrator, intake-field-extraction"
+        in rendered
+    )
+
+
+def test_candidate_report_renders_test_plan(tmp_path: Path) -> None:
+    spec = _candidate_spec()
+    spec_path = tmp_path / "candidate.json"
+    spec_path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / spec["calculator_file"]).write_bytes(b"test workbook placeholder")
+
+    report = orchestrate_product_spec(spec_path, calculators_dir=tmp_path)
+    rendered = report.render()
+
+    assert report.test_plan is not None
+    assert "Test plan:" in rendered
+    assert "Add generated fixture coverage for product_id: new_test_product" in rendered
+    assert "Add intake FSM dry-run scenario for product: Новый тестовый продукт" in rendered
+    assert "PARAM_EXAMPLES already cover all required params." in rendered
+    assert (
+        "Run: python -m pytest tests/test_product_orchestrator.py "
+        "tests/test_add_product_scaffold.py -q" in rendered
+    )
+    # Test plan must sit between Checklist and Blockers/Next commands.
+    assert rendered.index("Checklist:") < rendered.index("Test plan:")
+    assert rendered.index("Test plan:") < rendered.index("Next commands:")
+
+
+def test_candidate_test_plan_names_missing_param_examples(tmp_path: Path) -> None:
+    spec = _candidate_spec()
+    spec["required_params"] = ["нестандартный_параметр"]
+    spec["param_map"] = {"нестандартный_параметр": ["КП", "B5"]}
+    spec["normalize_length_param"] = None
+    spec_path = tmp_path / "candidate.json"
+    spec_path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / spec["calculator_file"]).write_bytes(b"test workbook placeholder")
+
+    report = orchestrate_product_spec(spec_path, calculators_dir=tmp_path)
+
+    assert report.test_plan is not None
+    assert "Add/verify PARAM_EXAMPLES for: нестандартный_параметр" in report.test_plan
+    assert "PARAM_EXAMPLES already cover all required params." not in report.test_plan
+
+
+def test_add_product_cli_outputs_test_plan(tmp_path: Path, capsys) -> None:
+    spec = _candidate_spec()
+    spec_path = tmp_path / "candidate.json"
+    spec_path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / spec["calculator_file"]).write_bytes(b"test workbook placeholder")
+
+    result = product_orchestrator.main([
+        "--add-product",
+        str(spec_path),
+        "--calculators-dir",
+        str(tmp_path),
+    ])
+    output = capsys.readouterr().out
+
+    assert result == 0
+    assert "Test plan:" in output
+    assert "Add deterministic extraction test for required params: длина, ширина" in output
+
+
 def test_interview_assignment_contains_seven_blocks() -> None:
     text = render_product_interview("Короба кондиционеров")
 

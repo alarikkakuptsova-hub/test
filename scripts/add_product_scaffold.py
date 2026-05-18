@@ -220,6 +220,25 @@ def render_checklist(product: registry.ProductConfig, missing_examples: list[str
     return "\n".join(lines)
 
 
+def render_test_plan(product: registry.ProductConfig, missing_examples: list[str]) -> str:
+    lines = ["Test plan:"]
+    if missing_examples:
+        lines.append("- Add/verify PARAM_EXAMPLES for: " + ", ".join(missing_examples))
+    else:
+        lines.append("- PARAM_EXAMPLES already cover all required params.")
+    lines.extend([
+        f"- Add generated fixture coverage for product_id: {product.product_id}",
+        "- Add deterministic extraction test for required params: "
+        + ", ".join(product.required_params),
+        f"- Add intake FSM dry-run scenario for product: {product.display_name}",
+        "- Run: python -m pytest tests/test_product_orchestrator.py "
+        "tests/test_add_product_scaffold.py -q",
+        "- Run: python scripts/llm_quality.py",
+        "- Run: python scripts/pre_deploy_qa.py",
+    ])
+    return "\n".join(lines)
+
+
 def _expect_str(payload: dict[str, Any], key: str) -> str:
     value = payload.get(key)
     if not isinstance(value, str) or not value.strip():

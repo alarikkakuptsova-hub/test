@@ -180,8 +180,23 @@ If any fact is unknown, ask one focused question or mark the task `Blocked`.
    ```powershell
    python scripts/add_product_scaffold.py --example
    python scripts/add_product_scaffold.py path/to/product.json
-   python scripts/product_orchestrator.py --spec path/to/product.json
+   python scripts/product_orchestrator.py --add-product path/to/product.json
    ```
+   `--add-product` is the preferred single command for checking a candidate
+   product spec. It loads the JSON spec, builds the `ProductConfig`, runs the
+   orchestration readiness checks, and prints the scaffold preview, checklist,
+   test plan, selected skills, acceptance result, classified blockers, and next
+   commands. It exits `0` only when the acceptance result is `accepted`;
+   `blocked`, `needs_rework`, and `manual_required` exit non-zero. `--spec`
+   runs the same orchestration and is kept as a lower-level alias; it also
+   exits non-zero for a spec that is not ready, which for a candidate is
+   equivalent to a non-`accepted` acceptance result.
+   The `Test plan` block is the preferred handoff for the next implementation
+   step: it names which `PARAM_EXAMPLES` are missing (or confirms full
+   coverage), which generated fixture, deterministic extraction, and intake FSM
+   dry-run tests to add, and which verification commands to run. It is a plan
+   for the developer only — the orchestrator does not auto-write files into
+   `tests/`.
 6. Update `bot/products/registry.py` as the single source for product metadata.
 7. Update `bot/products/fixtures.py` only when new required parameter examples are needed.
 8. Update deterministic extraction in `bot/services/llm.py` only when tests prove the current extractor cannot parse confirmed manager wording.
@@ -266,10 +281,14 @@ Do not stop for confirmation when only adding tests, registry visibility for con
 
 ```powershell
 python scripts/product_orchestrator.py --interview "<display name>"
-python scripts/product_orchestrator.py --spec path/to/product.json
+python scripts/product_orchestrator.py --add-product path/to/product.json
 python scripts/llm_quality.py
 python scripts/pre_deploy_qa.py
 ```
+
+`--add-product` is the preferred command for verifying a candidate product
+spec; `python scripts/product_orchestrator.py --spec path/to/product.json`
+stays available as the lower-level check.
 
 ## Handoff Format
 

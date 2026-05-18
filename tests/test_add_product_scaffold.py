@@ -92,6 +92,30 @@ def test_build_product_config_preserves_calculator_variants():
     assert "alternate.xlsx" in rendered
 
 
+def test_render_test_plan_reports_param_example_state():
+    covered_product = add_product_scaffold.build_product_config(_valid_spec())
+    covered_plan = add_product_scaffold.render_test_plan(
+        covered_product,
+        add_product_scaffold.missing_param_examples(covered_product),
+    )
+
+    assert covered_plan.startswith("Test plan:")
+    assert "PARAM_EXAMPLES already cover all required params." in covered_plan
+    assert "product_id: test_product" in covered_plan
+
+    spec = _valid_spec()
+    spec["required_params"] = ["нестандартный_параметр"]
+    spec["param_map"] = {"нестандартный_параметр": ["КП", "B5"]}
+    spec["normalize_length_param"] = None
+    missing_product = add_product_scaffold.build_product_config(spec)
+    missing_plan = add_product_scaffold.render_test_plan(
+        missing_product,
+        add_product_scaffold.missing_param_examples(missing_product),
+    )
+
+    assert "Add/verify PARAM_EXAMPLES for: нестандартный_параметр" in missing_plan
+
+
 def test_main_prints_scaffold_from_json_file(capsys):
     spec_path = add_product_scaffold.ROOT / "data" / "temp" / "test-product-scaffold.json"
     spec_path.parent.mkdir(parents=True, exist_ok=True)

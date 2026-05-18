@@ -40,6 +40,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Path to a JSON product spec to validate before adding it to the registry.",
     )
     parser.add_argument(
+        "--add-product",
+        metavar="SPEC_PATH",
+        help=(
+            "Run the full add-product scenario for a candidate JSON spec: build the "
+            "ProductConfig, orchestrate readiness checks, and print scaffold, "
+            "checklist, selected skills, acceptance result, and blockers."
+        ),
+    )
+    parser.add_argument(
         "--interview",
         metavar="PRODUCT_NAME",
         help="Print the product onboarding interview assignment before creating a spec.",
@@ -54,6 +63,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.interview:
         print(render_product_interview(args.interview))
         return 0
+
+    if args.add_product:
+        report = orchestrate_product_spec(
+            args.add_product,
+            calculators_dir=args.calculators_dir,
+        )
+        print(report.render())
+        return 0 if report.acceptance_result == "accepted" else 1
 
     if args.spec:
         report = orchestrate_product_spec(args.spec, calculators_dir=args.calculators_dir)
