@@ -96,6 +96,19 @@ def test_ac_boxes_exposes_confirmed_aliases_without_risky_adjacent_terms():
     })
 
 
+def test_flexible_borders_expose_confirmed_aliases_and_maf_column():
+    flexible_aliases = set(registry.PRODUCT_ALIASES[registry.PRODUCT_FLEXIBLE_BORDERS])
+
+    assert {
+        "гибкие бордюры",
+        "гибкий бордюр",
+        "гнутый профиль",
+        "профиль гнутый",
+    } <= flexible_aliases
+    assert registry.COLUMN_MAP[registry.PRODUCT_FLEXIBLE_BORDERS] == "0058a689-d7aa-4b3a-8363-9596490dfac6"
+    assert not hasattr(registry, "PRODUCT_BENT_PROFILE")
+
+
 def test_balconies_expose_length_based_calculator_variants():
     variants = registry.CALCULATOR_VARIANTS[registry.PRODUCT_BALCONIES]
 

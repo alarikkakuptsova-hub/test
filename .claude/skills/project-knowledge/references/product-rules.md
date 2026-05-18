@@ -6,6 +6,13 @@ Business rules for intake, calculator selection, KPI generation, Sheets, and You
 
 ## Common Rules For All Products
 
+New product onboarding is owned by `product_orchestrator`. Do not add or change
+new-product contracts manually before the orchestrator interview is complete and
+accepted. If interview answers are incomplete, status is
+`BLOCKED: interview incomplete`; stop and show blockers instead of editing
+`bot/products/registry.py`, `bot/services/llm.py`, intake rules, tests, specs,
+or product documentation.
+
 Product contracts live in `bot/products/registry.py`. Update that registry first when product aliases, required params, defaults, Excel cells, YouGile columns, calculator filenames, calculator-card titles, or intake FSM behavior change.
 
 FSM behavior belongs in `ProductConfig`:
@@ -145,3 +152,86 @@ Historical names:
 
 1. Delivery city is written to:
    - `Короба!B1`
+
+---
+
+## Гибкие бордюры
+
+Source: product onboarding interview 2026-05-18.
+
+1. Canonical product name:
+   - `Гибкие бордюры`
+2. `Гнутый профиль` is not a separate product. It belongs to the same product:
+   - `Гибкие бордюры`
+3. Confirmed aliases:
+   - `гибкие бордюры`
+   - `гибкий бордюр`
+   - `гнутый профиль`
+   - `гнутые профили`
+   - `профиль гнутый`
+   - `L-бордюр`
+   - `Л-бордюр`
+   - `Т-бордюр`
+   - `T-бордюр`
+   - `бордюр под брусчатку`
+   - `гибкий бордюр под брусчатку`
+4. Product variants:
+   - default: `L-бордюр`
+   - `T-бордюр` only when request explicitly says `Т-бордюр`, `T-бордюр`, or `под брусчатку`
+5. L-variant required intake fields:
+   - object name
+   - client name / company name
+   - quantity
+   - desired delivery date
+   - delivery city
+   - `длина`
+   - `высота`
+6. T-variant required intake fields:
+   - object name
+   - client name / company name
+   - quantity
+   - desired delivery date
+   - delivery city
+   - `рабочая_длина_профиля`
+   - `высота`
+7. Supported profile thickness values before bend and effective bend thickness:
+   - `1,2 мм` -> `2,4 мм`
+   - `1 мм` -> `2 мм`
+   - `0,75 мм` -> `1,5 мм`
+   - `0,65 мм` -> `1,3 мм`
+8. Default values:
+   - `тип_бордюра`: `L-бордюр`
+   - `толщина_профиля`: `1,2`
+   - `рабочая_длина_профиля`: `1200`
+   - `длина_монтажной_части`: `70`
+   - `место_под_покрытие`: `70` for T-variant
+   - `тип_покрытия`: `ОЦИНКОВАННЫЙ`
+9. L-variant calculator:
+   - `Калькулятор бордюры L-тип + КП автомат.xlsx`
+   - `Бордюры!C3` -> length
+   - `Бордюры!C5` -> working profile length
+   - `Бордюры!C6` -> height
+   - `Бордюры!C7` -> mounting part length
+   - `Бордюры!C8` -> profile thickness before bend
+   - `Бордюры!C10` -> coating type
+10. T-variant calculator:
+   - `Калькулятор Т-бордюры + КП автомат.xlsx`
+   - `Бордюры!C3` -> quantity
+   - `Бордюры!C4` -> working profile length
+   - `Бордюры!C5` -> height
+   - `Бордюры!C6` -> paving/coating space
+   - `Бордюры!C7` -> mounting part length
+   - `Бордюры!C8` -> profile thickness before bend
+   - `Бордюры!C10` -> coating type
+11. Delivery city is written to for both variants:
+   - `Бордюры!B1`
+12. YouGile operational column:
+   - `Малые архитектурные формы (МАФ и им сопутствующие)`
+   - id: `0058a689-d7aa-4b3a-8363-9596490dfac6`
+13. YouGile calculator card:
+   - one card: `Гибкие бордюры +КП автомат`
+   - the card contains both L- and T-variant calculators
+14. First missing-parameter prompt should attach:
+   - `calculators/Bordure.jpg`
+15. Do not repeat the image in later clarification messages for the same request.
+16. While clarification buttons are visible, all button choices remain clickable. If the manager picks one required button option, they must still be able to pick the other option in the same flow.

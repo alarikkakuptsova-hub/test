@@ -57,6 +57,9 @@ PARAM_QUESTION: dict[str, str] = {
     "delivery_date": "Укажите желаемую дату поставки на объект в формате ДД.ММ.ГГГГ.",
     "delivery_city": "Укажите город поставки.",
     "длина": "Укажите длину ограждения в мм.",
+    "рабочая_длина_профиля": "Укажите рабочую длину профиля в мм.",
+    "тип_бордюра": "Выберите тип бордюра.",
+    "толщина_профиля": "Выберите толщину профиля до сгиба в мм. Доступно: 1,2; 1; 0,75; 0,65.",
     "толщина_фасада": "Укажите толщину фасада в мм (утеплитель + вент зазор).",
     "толщина_кассеты": "Толщина кассеты: оставить металл 0,8 мм или указать другую толщину?",
     "размеры_короба": "Подтвердите порядок размеров ширина × высота × глубина или напишите размеры с подписями: ширина, высота, глубина.",
@@ -130,6 +133,12 @@ def _field_label(param_name: str) -> str:
         "длина": "Длина",
         "высота_общая": "Высота общая",
         "цвет": "Цвет",
+        "рабочая_длина_профиля": "Рабочая длина профиля",
+        "тип_бордюра": "Тип бордюра",
+        "толщина_профиля": "Толщина профиля",
+        "длина_монтажной_части": "Длина монтажной части",
+        "место_под_покрытие": "Место под покрытие",
+        "тип_покрытия": "Тип покрытия",
         "количество": "Количество",
     }
     labels.update(
@@ -163,6 +172,9 @@ _FIELD_EMOJI: dict[str, str] = {
     "толщина_фасада": "📐",
     "размеры_короба": "📏",
     "длина": "📏",
+    "рабочая_длина_профиля": "📏",
+    "тип_бордюра": "🔹",
+    "толщина_профиля": "📐",
 }
 
 def _render_missing_prompt(missing: list[str]) -> str:
@@ -191,6 +203,12 @@ def _render_missing_prompt(missing: list[str]) -> str:
             example_parts.append("Количество: 5")
         elif item == "длина":
             example_parts.append("Длина: 2000")
+        elif item == "рабочая_длина_профиля":
+            example_parts.append("Рабочая длина профиля: 1200")
+        elif item == "тип_бордюра":
+            example_parts.append("Тип бордюра: L-бордюр")
+        elif item == "толщина_профиля":
+            example_parts.append("Толщина профиля: 1,2")
         elif item == "размеры_короба":
             example_parts.append("Ширина: 570")
             example_parts.append("Высота: 630")
@@ -439,32 +457,62 @@ def _build_cancel_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def _build_confirm_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
+def _build_confirm_keyboard(
+    options: list[intake_rules.FieldOptions] | None = None,
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for option in options or []:
+        for choice in option.choices:
+            rows.append([InlineKeyboardButton(text=choice.label, callback_data=choice.callback_data)])
+    rows.extend(
+        [
             [InlineKeyboardButton(text="Отправить", callback_data="confirm_send")],
             [InlineKeyboardButton(text="Изменить заявку", callback_data="confirm_edit")],
             [InlineKeyboardButton(text="Отменить", callback_data="confirm_cancel")],
         ]
     )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _build_field_option_keyboard(
-    option: intake_rules.FieldOptions | None,
+    options: intake_rules.FieldOptions | list[intake_rules.FieldOptions] | None,
     *,
     edit: bool,
     include_without_extension_switch: bool = False,
 ) -> InlineKeyboardMarkup:
-    if option is None and not include_without_extension_switch:
+    if options is None:
+        option_list: list[intake_rules.FieldOptions] = []
+    elif isinstance(options, intake_rules.FieldOptions):
+        option_list = [options]
+    else:
+        option_list = list(options)
+    if not option_list and not include_without_extension_switch:
         return InlineKeyboardMarkup(inline_keyboard=[])
     rows = []
-    if option is not None:
+    for option in option_list:
         for choice in option.choices:
             callback_data = choice.edit_callback_data if edit else choice.callback_data
             rows.append([InlineKeyboardButton(text=choice.label, callback_data=callback_data)])
     if include_without_extension_switch:
         rows.append([InlineKeyboardButton(text="Без удлинителя", callback_data="ac_box_variant_without_extension")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _field_options_for_response(
+    result: dict[str, Any],
+    data: dict[str, Any] | None = None,
+) -> list[intake_rules.FieldOptions]:
+    missing = list(result.get("missing") or [])
+    options = intake_rules.options_for_missing(missing)
+    by_field = {option.field_name: option for option in options}
+    for field_name in result.get("force_option_fields") or []:
+        option = intake_rules.option_for_field(str(field_name))
+        if option is not None:
+            by_field.setdefault(option.field_name, option)
+    if data:
+        for option in intake_rules.always_options_for_data(data):
+            by_field.setdefault(option.field_name, option)
+    return list(by_field.values())
 
 
 def _build_drawing_decision_keyboard() -> InlineKeyboardMarkup:
@@ -561,11 +609,15 @@ def _editable_field_value(data: dict[str, Any], field_name: str) -> Any:
         value = product_config.defaults[field_name]
     if field_name == "тип_короба" and value:
         return intake_rules.variant_label(str(value))
+    if field_name == "тип_бордюра" and value:
+        return "T-бордюр" if value == "t_bordure" else "L-бордюр"
     if field_name == "толщина_кассеты" and value:
         return f"металл {value} мм"
     if field_name == "цвет" and value:
         return f"RAL {value}"
     if field_name == "высота_общая" and value:
+        return f"{value} мм"
+    if field_name in {"высота", "длина", "рабочая_длина_профиля", "длина_монтажной_части", "место_под_покрытие", "толщина_профиля"} and value:
         return f"{value} мм"
     return value or "не указано"
 
@@ -648,6 +700,8 @@ def _render_order_summary(data: dict[str, Any]) -> str:
             display_value = value
             if key == "высота_общая" and value:
                 display_value = f"{value} мм"
+            elif key in {"высота", "длина", "рабочая_длина_профиля", "длина_монтажной_части", "место_под_покрытие", "толщина_профиля"} and value:
+                display_value = f"{value} мм"
             elif key == "цвет" and value:
                 display_value = f"RAL {value}"
             lines.append(f"- {_field_label(key)}: {display_value}")
@@ -719,20 +773,24 @@ async def _request_order_confirmation(state: FSMContext) -> dict[str, Any]:
         if defaulted_variant:
             notice = "\n\n".join(part for part in (notice, AC_BOX_DEFAULT_VARIANT_NOTICE) if part)
         result: dict[str, Any] = {"status": "need_params", "missing": missing, "notice": notice}
-        if defaulted_variant:
+        if intake_rules.ac_box_variant_switch_allowed(data):
             result["allow_without_extension_switch"] = True
-        illustration = intake_rules.illustration_for_missing(data.get("product_type"), missing)
+        illustration = None
+        if not data.get("missing_illustration_sent"):
+            illustration = intake_rules.illustration_for_missing(data.get("product_type"), missing)
         if illustration is not None:
             result["illustration_path"] = str(illustration)
-        return result
+            await state.update_data(missing_illustration_sent=True)
+        return _add_always_clickable_options(result, data)
     await state.set_state(IntakeForm.waiting_confirm)
     result = {"status": "confirm_order", "summary": _render_order_summary(data)}
     if defaulted_variant:
         result["notice"] = AC_BOX_DEFAULT_VARIANT_NOTICE
-    illustration = _confirmation_illustration_for(data)
+    illustration = None if data.get("missing_illustration_sent") else _confirmation_illustration_for(data)
     if illustration is not None:
         result["illustration_path"] = str(illustration)
-    return result
+        await state.update_data(missing_illustration_sent=True)
+    return _add_always_clickable_options(result, data)
 
 
 async def _ensure_ac_box_default_variant(state: FSMContext, data: dict[str, Any]) -> bool:
@@ -765,6 +823,14 @@ def _product_config_for_data(data: dict[str, Any]) -> registry.ProductConfig:
         except KeyError:
             pass
     return registry.get_default_product()
+
+
+def _add_always_clickable_options(result: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
+    if data.get("product_type") != registry.PRODUCT_FLEXIBLE_BORDERS:
+        return result
+    updated = dict(result)
+    updated["force_option_fields"] = ["тип_бордюра", "толщина_профиля"]
+    return updated
 
 
 async def start_intake_flow(
@@ -889,6 +955,7 @@ async def _store_extracted_intake_result(
         dry_run=dry_run,
         llm_critical_fields=llm_critical_fields,
         ac_box_variant_defaulted=defaulted_variant,
+        missing_illustration_sent=False,
         state_updated_at=time.time(),
     )
 
@@ -901,7 +968,8 @@ async def _store_extracted_intake_result(
         illustration = intake_rules.illustration_for_missing(extracted.get("product_type"), missing)
         if illustration is not None:
             result["illustration_path"] = str(illustration)
-        return result
+            await state.update_data(missing_illustration_sent=True)
+        return _add_always_clickable_options(result, extracted)
 
     return await _request_order_confirmation(state)
 
@@ -1889,19 +1957,21 @@ async def _send_intake_response(message: Message, result: dict[str, Any]) -> Non
             text = _render_missing_prompt(missing)
             if result.get("notice"):
                 text = f"{result['notice']}\n\n{text}"
-            option = intake_rules.option_for_missing(missing)
+            options = _field_options_for_response(result)
+            include_switch = bool(result.get("allow_without_extension_switch"))
             reply_markup = (
                 _build_field_option_keyboard(
-                    option,
+                    options,
                     edit=False,
-                    include_without_extension_switch=bool(result.get("allow_without_extension_switch")),
+                    include_without_extension_switch=include_switch,
                 )
-                if option or result.get("allow_without_extension_switch")
+                if options or include_switch
                 else None
             )
             parse_mode = "HTML" if result.get("notice") else None
-            if option and option.missing_notice:
-                text = f"{option.missing_notice}\n\n{text}"
+            notices = [option.missing_notice for option in options if option.missing_notice]
+            if notices:
+                text = "\n\n".join([*notices, text])
                 parse_mode = "HTML"
             illustration = result.get("illustration_path")
             if illustration and Path(illustration).exists():
@@ -1922,17 +1992,19 @@ async def _send_intake_response(message: Message, result: dict[str, Any]) -> Non
         if result.get("notice"):
             summary = f"{result['notice']}\n\n{summary}"
         illustration = result.get("illustration_path")
+        confirm_options = _field_options_for_response(result)
+        confirm_keyboard = _build_confirm_keyboard(confirm_options)
         if illustration and Path(illustration).exists():
             await message.answer_photo(
                 FSInputFile(illustration),
                 caption=summary,
-                reply_markup=_build_confirm_keyboard(),
+                reply_markup=confirm_keyboard,
                 parse_mode="HTML" if result.get("notice") else None,
             )
         else:
             await message.answer(
                 summary,
-                reply_markup=_build_confirm_keyboard(),
+                reply_markup=confirm_keyboard,
                 parse_mode="HTML" if result.get("notice") else None,
             )
     elif status == "ask_drawing":
@@ -2036,19 +2108,22 @@ async def _handle_waiting_param_input(message: Message, state: FSMContext, text:
         text = _render_missing_prompt(result["missing"])
         if result.get("notice"):
             text = f"{result['notice']}\n\n{text}"
-        option = intake_rules.option_for_missing(result["missing"])
+        data = await state.get_data()
+        options = _field_options_for_response(result, data)
+        include_switch = intake_rules.ac_box_variant_switch_allowed(data)
         reply_markup = (
             _build_field_option_keyboard(
-                option,
+                options,
                 edit=False,
-                include_without_extension_switch=bool(result.get("allow_without_extension_switch")),
+                include_without_extension_switch=include_switch,
             )
-            if option or result.get("allow_without_extension_switch")
+            if options or include_switch
             else None
         )
         parse_mode = None
-        if option and option.missing_notice:
-            text = f"{option.missing_notice}\n\n{text}"
+        notices = [option.missing_notice for option in options if option.missing_notice]
+        if notices:
+            text = "\n\n".join([*notices, text])
             parse_mode = "HTML"
         await message.answer(text, reply_markup=reply_markup, parse_mode=parse_mode)
         return
@@ -2296,6 +2371,32 @@ async def on_edit_ac_box_cassette_thickness(callback: CallbackQuery, state: FSMC
     await callback.answer("Принято")
 
 
+@router.callback_query(IntakeForm.waiting_edit_value, F.data.startswith("edit_flex_bordure_variant_"))
+async def on_edit_flex_bordure_variant(callback: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    params = dict(data.get("params", {}))
+    variant = intake_rules.option_value_from_callback(str(callback.data or "")) or "l_bordure"
+    params = intake_rules.set_flexible_bordure_variant(params, variant)
+    await state.update_data(params=params, edit_field=None, state_updated_at=time.time())
+    if callback.message:
+        confirmation = await _request_order_confirmation(state)
+        await _send_intake_response(callback.message, confirmation)
+    await callback.answer("Принято")
+
+
+@router.callback_query(IntakeForm.waiting_edit_value, F.data.startswith("edit_flex_bordure_thickness_"))
+async def on_edit_flex_bordure_thickness(callback: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    params = dict(data.get("params", {}))
+    value = intake_rules.option_value_from_callback(str(callback.data or "")) or "1.2"
+    params = intake_rules.set_flexible_bordure_thickness(params, value)
+    await state.update_data(params=params, edit_field=None, state_updated_at=time.time())
+    if callback.message:
+        confirmation = await _request_order_confirmation(state)
+        await _send_intake_response(callback.message, confirmation)
+    await callback.answer("Принято")
+
+
 @router.callback_query(IntakeForm.waiting_confirm, F.data == "edit_back")
 async def on_edit_back(callback: CallbackQuery, state: FSMContext) -> None:
     confirmation = await _request_order_confirmation(state)
@@ -2320,7 +2421,7 @@ async def on_ac_box_variant(callback: CallbackQuery, state: FSMContext) -> None:
     params = dict(data.get("params", {}))
     variant = intake_rules.option_value_from_callback(str(callback.data or "")) or "with_extension"
     params = intake_rules.set_ac_box_variant(params, variant)
-    await state.update_data(params=params, state_updated_at=time.time())
+    await state.update_data(params=params, ac_box_variant_defaulted=False, state_updated_at=time.time())
     if callback.message:
         confirmation = await _request_order_confirmation(state)
         await _send_intake_response(callback.message, confirmation)
@@ -2333,6 +2434,34 @@ async def on_ac_box_cassette_thickness(callback: CallbackQuery, state: FSMContex
     params = dict(data.get("params", {}))
     value = intake_rules.option_value_from_callback(str(callback.data or "")) or "0.8"
     params = intake_rules.set_ac_box_cassette_thickness(params, value)
+    await state.update_data(params=params, state_updated_at=time.time())
+    if callback.message:
+        confirmation = await _request_order_confirmation(state)
+        await _send_intake_response(callback.message, confirmation)
+    await callback.answer("Принято")
+
+
+@router.callback_query(IntakeForm.waiting_confirm, F.data.startswith("flex_bordure_variant_"))
+@router.callback_query(IntakeForm.waiting_params, F.data.startswith("flex_bordure_variant_"))
+async def on_flex_bordure_variant(callback: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    params = dict(data.get("params", {}))
+    variant = intake_rules.option_value_from_callback(str(callback.data or "")) or "l_bordure"
+    params = intake_rules.set_flexible_bordure_variant(params, variant)
+    await state.update_data(params=params, state_updated_at=time.time())
+    if callback.message:
+        confirmation = await _request_order_confirmation(state)
+        await _send_intake_response(callback.message, confirmation)
+    await callback.answer("Принято")
+
+
+@router.callback_query(IntakeForm.waiting_confirm, F.data.startswith("flex_bordure_thickness_"))
+@router.callback_query(IntakeForm.waiting_params, F.data.startswith("flex_bordure_thickness_"))
+async def on_flex_bordure_thickness(callback: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    params = dict(data.get("params", {}))
+    value = intake_rules.option_value_from_callback(str(callback.data or "")) or "1.2"
+    params = intake_rules.set_flexible_bordure_thickness(params, value)
     await state.update_data(params=params, state_updated_at=time.time())
     if callback.message:
         confirmation = await _request_order_confirmation(state)

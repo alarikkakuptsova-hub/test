@@ -14,6 +14,7 @@ PRODUCT_REECHED_CEILINGS = "Реечные потолки"
 PRODUCT_BALCONIES = "Ограждения для застеклённых лоджий"
 PRODUCT_AC_BOXES = "Короба кондиционеров"
 PRODUCT_SMOKE_PASSAGES = "Ограждения для незадымляемых переходов"
+PRODUCT_FLEXIBLE_BORDERS = "Гибкие бордюры"
 DEFAULT_PRODUCT_ID = "balconies"
 
 
@@ -245,6 +246,51 @@ PRODUCTS: tuple[ProductConfig, ...] = (
         quantity_param="количество",
         normalize_length_param="длина",
         defaults_confirmation_fields=("высота_общая", "цвет"),
+        critical_fields=frozenset({"delivery_date", "client_name"}),
+    ),
+    ProductConfig(
+        product_id="flexible_borders",
+        display_name=PRODUCT_FLEXIBLE_BORDERS,
+        version=1,
+        aliases=(
+            "гибкие бордюры",
+            "гибкий бордюр",
+            "гнутый профиль",
+            "гнутые профили",
+            "профиль гнутый",
+            "т-бордюр",
+            "t-бордюр",
+        ),
+        historical_names=(),
+        required_params=("длина", "высота"),
+        param_map={
+            "длина": ("Бордюры", "C3"),
+            "рабочая_длина_профиля": ("Бордюры", "C5"),
+            "высота": ("Бордюры", "C6"),
+            "длина_монтажной_части": ("Бордюры", "C7"),
+            "толщина_профиля": ("Бордюры", "C8"),
+            "тип_покрытия": ("Бордюры", "C10"),
+            "t_количество": ("Бордюры", "C3"),
+            "t_рабочая_длина_профиля": ("Бордюры", "C4"),
+            "t_высота": ("Бордюры", "C5"),
+            "место_под_покрытие": ("Бордюры", "C6"),
+        },
+        delivery_city_cell=("Бордюры", "B1"),
+        yougile_column="0058a689-d7aa-4b3a-8363-9596490dfac6",
+        calculator_file="Калькулятор бордюры L-тип + КП автомат.xlsx",
+        calculator_titles=("Гибкие бордюры +КП автомат",),
+        calculator_variants={
+            "l_bordure": "Калькулятор бордюры L-тип + КП автомат.xlsx",
+            "t_bordure": "Калькулятор Т-бордюры + КП автомат.xlsx",
+        },
+        defaults={
+            "рабочая_длина_профиля": "1200",
+            "длина_монтажной_части": "70",
+            "место_под_покрытие": "70",
+            "толщина_профиля": "1.2",
+            "тип_покрытия": "ОЦИНКОВАННЫЙ",
+        },
+        normalize_length_param="длина",
         critical_fields=frozenset({"delivery_date", "client_name"}),
     ),
 )

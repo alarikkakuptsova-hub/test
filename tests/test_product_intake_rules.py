@@ -142,3 +142,20 @@ def test_ac_boxes_illustration_is_owned_by_product_rules(monkeypatch, tmp_path):
     assert intake_rules.illustration_for_missing(registry.PRODUCT_BALCONIES, ["ширина"]) is None
     assert intake_rules.illustration_for_missing(registry.PRODUCT_AC_BOXES, ["delivery_city"]) == illustration
     assert intake_rules.illustration_for_missing(registry.PRODUCT_AC_BOXES, []) is None
+
+
+def test_flexible_borders_use_bordure_illustration_and_supported_thicknesses(monkeypatch, tmp_path):
+    illustration = tmp_path / "bordure.jpg"
+    illustration.write_bytes(b"jpg")
+    monkeypatch.setattr(intake_rules, "BORDURE_ILLUSTRATION", illustration)
+
+    assert intake_rules.illustration_for_missing(
+        registry.PRODUCT_FLEXIBLE_BORDERS,
+        ["толщина_профиля"],
+    ) == illustration
+    assert intake_rules.BORDURE_PROFILE_THICKNESS_OPTIONS == {
+        "1.2": "2.4",
+        "1": "2",
+        "0.75": "1.5",
+        "0.65": "1.3",
+    }

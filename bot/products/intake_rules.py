@@ -10,7 +10,15 @@ from bot.products.colors import normalize_color
 
 TOO_MANY_AC_BOX_POSITIONS = "too_many_ac_box_positions"
 AC_BOX_ILLUSTRATION = Path(__file__).parent.parent.parent / "calculators" / "Размеры корзины кондиционера.png"
+BORDURE_ILLUSTRATION = Path(__file__).parent.parent.parent / "calculators" / "Bordure.jpg"
 AC_BOX_DIMENSION_FIELDS = frozenset({"размеры_короба", "ширина", "высота", "глубина"})
+BORDURE_PROFILE_THICKNESS_OPTIONS: dict[str, str] = {
+    "1.2": "2.4",
+    "1": "2",
+    "0.75": "1.5",
+    "0.65": "1.3",
+}
+BORDURE_DEFAULT_THICKNESS = "1.2"
 
 
 @dataclass(frozen=True)
@@ -75,6 +83,19 @@ def option_for_missing(missing: list[str]) -> FieldOptions | None:
     return None
 
 
+def options_for_missing(missing: list[str]) -> list[FieldOptions]:
+    """Every button-driven field that is still missing, so all keyboards stay clickable."""
+    missing_set = set(missing)
+    found: list[FieldOptions] = []
+    seen: set[str] = set()
+    for rules in PRODUCT_RULES.values():
+        for option in rules.field_options:
+            if option.field_name in missing_set and option.field_name not in seen:
+                seen.add(option.field_name)
+                found.append(option)
+    return found
+
+
 def option_for_field(field_name: str) -> FieldOptions | None:
     for rules in PRODUCT_RULES.values():
         for option in rules.field_options:
@@ -92,7 +113,20 @@ def option_value_from_callback(callback_data: str) -> str | None:
     return None
 
 
+def always_options_for_data(data: dict[str, Any]) -> list[FieldOptions]:
+    if data.get("product_type") != registry.PRODUCT_FLEXIBLE_BORDERS:
+        return []
+    return [
+        option
+        for field_name in ("тип_бордюра", "толщина_профиля")
+        if (option := option_for_field(field_name)) is not None
+    ]
+
+
 def illustration_for_missing(product_type: str | None, missing: list[str]) -> Path | None:
+    if product_type == registry.PRODUCT_FLEXIBLE_BORDERS:
+        if missing and BORDURE_ILLUSTRATION.exists():
+            return BORDURE_ILLUSTRATION
     if product_type != registry.PRODUCT_AC_BOXES:
         return None
     if not missing:
@@ -100,6 +134,22 @@ def illustration_for_missing(product_type: str | None, missing: list[str]) -> Pa
     if not AC_BOX_ILLUSTRATION.exists():
         return None
     return AC_BOX_ILLUSTRATION
+
+
+def ac_box_variant_switch_allowed(data: dict[str, Any]) -> bool:
+    """Whether the one-tap «Без удлинителя» switch must stay available.
+
+    True while the AC-box variant is still the auto-applied default and the
+    manager has not explicitly confirmed a variant. This keeps the switch
+    clickable across every clarification round, not just the first prompt.
+    """
+    if data.get("product_type") != registry.PRODUCT_AC_BOXES:
+        return False
+    if not data.get("ac_box_variant_defaulted"):
+        return False
+    params = data.get("params") or {}
+    variant_raw = params.get("тип_короба") or params.get("тип")
+    return ac_boxes.normalize_variant(variant_raw) == "with_extension"
 
 
 def set_ac_box_variant(params: dict[str, Any], variant: str) -> dict[str, Any]:
@@ -114,6 +164,24 @@ def set_ac_box_variant(params: dict[str, Any], variant: str) -> dict[str, Any]:
 def set_ac_box_cassette_thickness(params: dict[str, Any], value: str) -> dict[str, Any]:
     updated = dict(params)
     updated["толщина_кассеты"] = str(value).strip().replace(",", ".") or "0.8"
+    return updated
+
+
+def set_flexible_bordure_variant(params: dict[str, Any], variant: str) -> dict[str, Any]:
+    updated = dict(params)
+    normalized = "t_bordure" if str(variant).casefold() in {"t_bordure", "т-бордюр", "t-бордюр"} else "l_bordure"
+    updated["тип_бордюра"] = normalized
+    if normalized == "t_bordure":
+        if updated.get("длина") and not updated.get("рабочая_длина_профиля"):
+            updated["рабочая_длина_профиля"] = updated["длина"]
+        updated.pop("длина", None)
+    return updated
+
+
+def set_flexible_bordure_thickness(params: dict[str, Any], value: str) -> dict[str, Any]:
+    normalized = str(value).strip().replace(",", ".") or BORDURE_DEFAULT_THICKNESS
+    updated = dict(params)
+    updated["толщина_профиля"] = normalized
     return updated
 
 
@@ -273,7 +341,111 @@ def _ac_box_position_mapping_is_complete(position: Any) -> bool:
     return all(position.get(key) for key in ("width", "height", "depth", "color", "quantity", "variant"))
 
 
+def _missing_for_bordure_profile(data: dict[str, Any]) -> list[str]:
+    params = data.get("params") or {}
+    missing: list[str] = []
+    for required_field in ("object_name", "client_name", "quantity", "delivery_date", "delivery_city"):
+        if not data.get(required_field):
+            missing.append(required_field)
+    product = registry.get_product(str(data.get("product_type") or "flexible_borders"))
+    required_params = list(product.required_params)
+    if _flexible_bordure_variant(params) == "t_bordure":
+        required_params = ["рабочая_длина_профиля", "высота"]
+    for param_name in required_params:
+        if not params.get(param_name):
+            missing.append(param_name)
+    return list(dict.fromkeys(missing))
+
+
+def _flexible_bordure_variant(params: dict[str, Any]) -> str:
+    return "t_bordure" if params.get("тип_бордюра") == "t_bordure" else "l_bordure"
+
+
+def build_flexible_bordure_excel_params(data: dict[str, Any]) -> dict[str, Any]:
+    params = dict(data.get("params") or {})
+    variant = _flexible_bordure_variant(params)
+    params["тип_бордюра"] = variant
+    params.setdefault("длина_монтажной_части", "70")
+    params.setdefault("тип_покрытия", "ОЦИНКОВАННЫЙ")
+    params.setdefault("толщина_профиля", BORDURE_DEFAULT_THICKNESS)
+    if variant == "t_bordure":
+        params.setdefault("место_под_покрытие", "70")
+        if data.get("quantity") is not None:
+            params["t_количество"] = str(data["quantity"])
+        if params.get("рабочая_длина_профиля"):
+            params["t_рабочая_длина_профиля"] = params["рабочая_длина_профиля"]
+        if params.get("высота"):
+            params["t_высота"] = params["высота"]
+        params.pop("длина", None)
+        return params
+    params.setdefault("рабочая_длина_профиля", "1200")
+    params.pop("место_под_покрытие", None)
+    return params
+
+
 PRODUCT_RULES: dict[str, ProductIntakeRules] = {
+    registry.PRODUCT_FLEXIBLE_BORDERS: ProductIntakeRules(
+        missing_for_confirmation=_missing_for_bordure_profile,
+        build_excel_params=build_flexible_bordure_excel_params,
+        render_order_summary=lambda data: None,
+        confirmation_blocker=lambda data: None,
+        field_options=(
+            FieldOptions(
+                field_name="тип_бордюра",
+                prompt="Выберите тип бордюра.",
+                missing_notice=(
+                    "Для расчёта гибких бордюров\n"
+                    "По умолчанию выбран <b>L-бордюр</b>. Если нужен вариант под брусчатку, выберите <b>T-бордюр</b>.\n"
+                    "Доступные толщины стали: <b>1,2</b>, <b>1</b>, <b>0,75</b>, <b>0,65</b> мм."
+                ),
+                choices=(
+                    FieldOptionChoice(
+                        label="L-бордюр",
+                        value="l_bordure",
+                        callback_data="flex_bordure_variant_l",
+                        edit_callback_data="edit_flex_bordure_variant_l",
+                    ),
+                    FieldOptionChoice(
+                        label="T-бордюр",
+                        value="t_bordure",
+                        callback_data="flex_bordure_variant_t",
+                        edit_callback_data="edit_flex_bordure_variant_t",
+                    ),
+                ),
+            ),
+            FieldOptions(
+                field_name="толщина_профиля",
+                prompt="Выберите толщину стали.",
+                missing_notice=None,
+                choices=(
+                    FieldOptionChoice(
+                        label="Оставить 1,2 мм",
+                        value="1.2",
+                        callback_data="flex_bordure_thickness_default",
+                        edit_callback_data="edit_flex_bordure_thickness_default",
+                    ),
+                    FieldOptionChoice(
+                        label="1 мм",
+                        value="1",
+                        callback_data="flex_bordure_thickness_1",
+                        edit_callback_data="edit_flex_bordure_thickness_1",
+                    ),
+                    FieldOptionChoice(
+                        label="0,75 мм",
+                        value="0.75",
+                        callback_data="flex_bordure_thickness_075",
+                        edit_callback_data="edit_flex_bordure_thickness_075",
+                    ),
+                    FieldOptionChoice(
+                        label="0,65 мм",
+                        value="0.65",
+                        callback_data="flex_bordure_thickness_065",
+                        edit_callback_data="edit_flex_bordure_thickness_065",
+                    ),
+                ),
+            ),
+        ),
+    ),
     registry.PRODUCT_AC_BOXES: ProductIntakeRules(
         missing_for_confirmation=_missing_for_ac_boxes,
         build_excel_params=_build_ac_boxes_excel_params,

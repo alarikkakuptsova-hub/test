@@ -17,6 +17,7 @@ from bot.products.registry import (
     PRODUCT_AC_BOXES,
     PRODUCT_ALIASES,
     PRODUCT_BALCONIES,
+    PRODUCT_FLEXIBLE_BORDERS,
     PRODUCT_REECHED_CEILINGS,
     PRODUCT_REECHED_FACADES,
     PRODUCT_SMOKE_PASSAGES,
@@ -53,6 +54,12 @@ PARAM_KEY_ALIASES = {
     "color": "цвет",
     "type": "тип",
     "quantity": "количество",
+    "profile_length": "рабочая_длина_профиля",
+    "profile_height": "высота",
+    "profile_thickness": "толщина_профиля",
+    "coating": "тип_покрытия",
+    "mounting_length": "длина_монтажной_части",
+    "paving_space": "место_под_покрытие",
 }
 
 _ORDINAL_NUMBERS: dict[str, int] = {
@@ -86,6 +93,21 @@ PARAM_PATTERNS: dict[str, tuple[str, ...]] = {
     "тип": (r"тип\s*[:=]?\s*([^.,;\n]+)",),
     "материал": (r"материал\s*[:=]?\s*([^.,;\n]+)",),
     "цвет": (r"цвет\s*[:=]?\s*([^.,;\n]+)",),
+    "рабочая_длина_профиля": (
+        rf"(?:рабочая\s+длина\s+профиля|длина\s+профиля|профиль\s+длина)\s*[-–—:=]?\s*{DIMENSION_VALUE_PATTERN}",
+    ),
+    "длина_монтажной_части": (
+        rf"(?:длина\s+монтажной\s+части|монтажная\s+часть)\s*[-–—:=]?\s*{DIMENSION_VALUE_PATTERN}",
+    ),
+    "место_под_покрытие": (
+        rf"(?:место\s+под\s+покрытие|место\s+под\s+брусчатку|брусчатка)\s*[-–—:=]?\s*{DIMENSION_VALUE_PATTERN}",
+    ),
+    "толщина_профиля": (
+        r"(?:толщина\s+профиля|толщина\s+до\s+сгиба|толщина)\s*[-–—:=]?\s*([0-9]+(?:[,.][0-9]+)?)",
+    ),
+    "тип_покрытия": (
+        r"(?:тип\s+покрытия|покрытие)\s*[:=]?\s*([^.,;\n]+)",
+    ),
 }
 
 
@@ -329,6 +351,8 @@ def _extract_params_from_text(text: str, product_type: str | None) -> dict[str, 
 
     if product_type == PRODUCT_AC_BOXES:
         params.update(_extract_ac_box_params_from_text(text))
+    if product_type == PRODUCT_FLEXIBLE_BORDERS:
+        params.update(_extract_flexible_bordure_params_from_text(text))
 
     for key in candidate_keys:
         if key in params:
@@ -357,6 +381,23 @@ def _extract_params_from_text(text: str, product_type: str | None) -> dict[str, 
         elif "чёрн" in lowered or "черн" in lowered or "чм" in lowered:
             params["материал"] = "черный металл"
 
+    return params
+
+
+def _extract_flexible_bordure_params_from_text(text: str) -> dict[str, Any]:
+    params: dict[str, Any] = {}
+    lowered = text.casefold().replace("ё", "е")
+    if re.search(r"\b[тt]\s*[- ]?\s*бордюр", lowered) or "под брусчатку" in lowered:
+        params["тип_бордюра"] = "t_bordure"
+    elif re.search(r"\b(?:l|л)\s*[- ]?\s*бордюр", lowered):
+        params["тип_бордюра"] = "l_bordure"
+
+    for key in ("рабочая_длина_профиля", "толщина_профиля"):
+        for pattern in PARAM_PATTERNS.get(key, ()):
+            match = re.search(pattern, text, re.IGNORECASE)
+            if match:
+                params[key] = match.group(1).strip(" \"'")
+                break
     return params
 
 

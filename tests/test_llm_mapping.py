@@ -13,7 +13,9 @@ def test_all_products_in_param_map():
         llm.PRODUCT_BALCONIES,
         llm.PRODUCT_AC_BOXES,
         llm.PRODUCT_SMOKE_PASSAGES,
+        llm.PRODUCT_FLEXIBLE_BORDERS,
     }
+    assert not hasattr(llm, "PRODUCT_BENT_PROFILE")
 
 
 def test_param_map_structure():
@@ -269,6 +271,28 @@ def test_ac_boxes_confirmed_aliases_resolve_without_accepting_adjacent_terms():
     assert result["product_type"] == llm.PRODUCT_AC_BOXES
     assert llm._pre_extract_from_text("Нужна корзина для кондиционера")["product_type"] is None
     assert llm._pre_extract_from_text("Нужен экран для кондиционера")["product_type"] is None
+
+
+def test_bordure_product_aliases_resolve_to_flexible_borders():
+    flexible = llm._pre_extract_from_text("Гибкий бордюр. Длина 2000, высота 120.")
+    bent = llm._pre_extract_from_text("Профиль гнутый. Длина 1200, высота 90.")
+
+    assert flexible["product_type"] == llm.PRODUCT_FLEXIBLE_BORDERS
+    assert flexible["params"]["длина"] == "2000"
+    assert flexible["params"]["высота"] == "120"
+    assert bent["product_type"] == llm.PRODUCT_FLEXIBLE_BORDERS
+    assert bent["params"]["длина"] == "1200"
+    assert bent["params"]["высота"] == "90"
+
+
+@pytest.mark.parametrize("trigger", ["Т-бордюр", "T-бордюр", "под брусчатку"])
+def test_flexible_bordure_t_trigger_phrases_set_t_bordure_variant(trigger):
+    result = llm._pre_extract_from_text(
+        f"Гибкий бордюр {trigger}. Длина 2000, высота 120, толщина профиля 1,2."
+    )
+
+    assert result["product_type"] == llm.PRODUCT_FLEXIBLE_BORDERS
+    assert result["params"]["тип_бордюра"] == "t_bordure"
 
 
 def test_ac_boxes_pre_extracts_three_positions():

@@ -25,6 +25,7 @@ from bot.products.registry import (
     PARAM_MAP,
     PRODUCT_AC_BOXES,
     PRODUCT_BALCONIES,
+    PRODUCT_FLEXIBLE_BORDERS,
     PRODUCT_REECHED_CEILINGS,
     PRODUCT_REECHED_FACADES,
     PRODUCT_SMOKE_PASSAGES,
@@ -230,6 +231,11 @@ def _calculator_filename(product_type: str, params: dict[str, Any] | None = None
         if variant == "without_extension":
             return variants.get("без_удлинителя") or CALCULATOR_FILES.get(product_type)
         return variants.get("с_удлинителем") or CALCULATOR_FILES.get(product_type)
+    if product_type == PRODUCT_FLEXIBLE_BORDERS and params:
+        variants = CALCULATOR_VARIANTS.get(product_type, {})
+        if params.get("тип_бордюра") == "t_bordure":
+            return variants.get("t_bordure") or CALCULATOR_FILES.get(product_type)
+        return variants.get("l_bordure") or CALCULATOR_FILES.get(product_type)
     return CALCULATOR_FILES.get(product_type)
 
 

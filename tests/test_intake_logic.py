@@ -566,6 +566,38 @@ async def test_ac_boxes_missing_prompt_without_extension_button_accepts_variant(
 
 
 @pytest.mark.asyncio
+async def test_ac_box_without_extension_switch_survives_cassette_choice():
+    state = DummyState()
+    await state.update_data(
+        product_type=intake.llm.PRODUCT_AC_BOXES,
+        params={
+            'ширина': '900',
+            'высота': '600',
+            'глубина': '550',
+            'цвет': 'графит',
+            'тип_короба': 'with_extension',
+        },
+        client_name='ООО Ромашка',
+        object_name='ЖК Тест',
+        quantity=2,
+        delivery_date='20.05.2026',
+        delivery_city='Хабаровск',
+        ac_box_variant_defaulted=True,
+        missing_illustration_sent=True,
+    )
+    await state.set_state(IntakeForm.waiting_params)
+    message = DummyMessage()
+
+    await intake.on_ac_box_cassette_thickness(
+        DummyCallback('ac_box_cassette_thickness_default', message=message), state
+    )
+
+    keyboard = message.answers[-1][1]['reply_markup']
+    buttons = [button for row in keyboard.inline_keyboard for button in row]
+    assert any(button.text == 'Без удлинителя' for button in buttons)
+
+
+@pytest.mark.asyncio
 async def test_ac_boxes_initial_missing_prompt_shows_without_extension_button(monkeypatch, tmp_path):
     illustration = tmp_path / 'ac-box.png'
     _write_png(illustration, (80, 80, 80))
