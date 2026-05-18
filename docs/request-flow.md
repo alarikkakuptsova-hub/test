@@ -235,3 +235,7 @@ flowchart TD
   `тип_короба` was defaulted to `С удлинителем`, and an ordered reply like
   `570, 650, 900` is accepted as ширина / высота / глубина for `Размеры
   короба`.
+- 2026-05-18 balcony live follow-up approved after `8c548c5`: company-like
+  answers such as `ООО Маринад` are no longer accepted as `delivery_city`.
+  The bot keeps asking for `Город поставки` instead of writing the client name
+  into the КП city line.
